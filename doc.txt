@@ -1,1 +1,14 @@
-curl -fsS -H "Authorization: Bearer $TOKEN" "$URL" | jq -r '.value[] | select(.file != null) | .name'
+echo "Starting request..."
+
+curl -sS -i \
+  --connect-timeout 10 \
+  --max-time 30 \
+  -H "Authorization: Bearer $TOKEN" \
+  -w '\nHTTP Status: %{http_code}\nResponse Size: %{size_download} bytes\nTotal Time: %{time_total}s\n' \
+  "$URL"
+
+echo "Curl exit code: $?"
+
+
+
+curl -fsS -H "Authorization: Bearer $TOKEN" "$URL" | python3 -c 'import json,sys; print("\n".join(f["name"] for f in json.load(sys.stdin)["value"] if "file" in f))'
