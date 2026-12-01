@@ -1,0 +1,27 @@
+Hi team, here's the regex to check whether "value case" is present in a string:
+
+`(?i)(?<![a-z0-9])value[\s_-]*case(?![a-z0-9])`
+
+It ignores letter case and allows a space, tab, underscore, hyphen or nothing between "value" and "case". It won't match when "value case" is only part of a longer word.
+
+✅ Matches:
+- value case
+- Value Case / VALUE CASE / vAlUe cAsE
+- valuecase / ValueCase
+- value_case / my_value_case_id
+- value-case
+- value    case (several spaces or a tab)
+- The value case is open.
+- (value case) / "value case",
+
+❌ Does not match:
+- devalue case (letter before "value")
+- value cases (plural; change case to cases? to allow it)
+- value casement (letter after "case")
+- value123case (digits between the words)
+- case value (wrong order)
+- value / case / empty string (phrase missing)
+- value . case (dot between the words)
+
+Python: re.search(r'(?<![a-z0-9])value[\s_-]*case(?![a-z0-9])', text, re.IGNORECASE)
+JS: /(?<![a-z0-9])value[\s_-]*case(?![a-z0-9])/i.test(text)
