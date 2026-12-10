@@ -1,55 +1,81 @@
-Build the allowed set only from cells that actually contain names, and pull names out of transformation expressions with sqlglot rather than splitting text into words.
+# Task: tighten the STTM "invented names" check in validation.py
 
-The fix
-python
-import sqlglot
-from sqlglot import exp
+## Context
+The STTM generator produces a Markdown skill file of data-validation checks from an
+uploaded source-to-target mapping CSV. `validate_markdown` in `validation.py` rejects
+generated code that references a table or column not in the mapping ("invented names").
 
-NAME_FIELDS = ("source_table", "source_column", "target_table", "target_column")
+Problem: the allowed-name set is currently built from EVERY WORD in EVERY CSV cell,
+including free-text cells (Notes, descriptions, plain-English transformations).
+Example: a note "status is derived from order date" makes `status`, `order`, `date`
+allowed, so an invented `status` column in generated SQL passes.
 
-def build_allowed_names(rows, ctx) -> set[str]:
-    allowed = set()
+Second gap: only SQL is checked. PySpark column references (`F.col("x")`, `col("x")`,
+`df["x"]`) are not checked, and Python write/delete calls are not blocked.
 
-    # 1. Structured name cells, taken whole, plus each part of qualified names
-    for r in rows:
-        for field in NAME_FIELDS:
-            value = getattr(r, field, None)
-            if value:
-                allowed.add(value.lower())                  # gen_dev.demo_silver.customer
-                allowed.update(p.lower() for p in value.split("."))  # gen_dev, demo_silver, customer
+## Step 0 — investigate first, change nothing yet
+1. Find where the allowed-name set is built in `validation.py` and confirm which CSV
+   cells feed it.
+2. Find the parsed row model (from the CSV parser / `run_state.py`) and list the exact
+   field names for source table, source column, target table, target column and
+   transformation. Use these parsed fields, never raw CSV headers (headers have aliases).
+3. Find where the 16 result fields (`run_id`, `run_timestamp`, …, `error_message`),
+   supplied catalogs, and the existing metadata-name allowlist are defined.
+4. Find how code blocks, `spark.sql(...)` strings, CTE/alias names and `{...}`
+   f-string placeholders are currently handled.
+Summarise what you found before editing.
 
-    # 2. Names inside transformation expressions, parsed (not split into words)
-    for r in rows:
-        if r.transformation:
-            try:
-                tree = sqlglot.parse_one(r.transformation, read="spark")
-                allowed.update(c.name.lower() for c in tree.find_all(exp.Column))
-                allowed.update(t.name.lower() for t in tree.find_all(exp.Table))
-            except sqlglot.errors.ParseError:
-                pass  # plain-English transformation: contributes no names
+## Part A — build the allowed set from name cells only
+Replace the allowed-set construction with a function like `build_allowed_names(rows, ctx)`:
+- From each row's source/target table and column fields: add the whole value AND each
+  dot-separated part (`gen_dev.demo_silver.customer` → that, `gen_dev`, `demo_silver`,
+  `customer`).
+- From each row's transformation field: parse it with
+  `sqlglot.parse_one(text, read="spark")` and add only `exp.Column` and `exp.Table` names.
+  If it fails to parse (plain English), add nothing. Never split text into words.
+- Add the supplied catalogs, the 16 result fields, and the existing metadata names.
+- Do NOT read Notes, descriptions or any other free-text cell.
+- Normalise everything: lower-case and strip backticks, on both the allowed set and the
+  names extracted from generated code (Spark identifiers are case-insensitive).
+- Keep existing behaviour for per-statement CTE/alias names and `{...}` placeholders.
 
-    # 3. Everything that's legitimately not in the CSV
-    allowed.update(c.lower() for c in ctx.catalogs)
-    allowed.update(RESULT_FIELDS)        # run_id, records_failed, … (the 16 fields)
-    allowed.update(METADATA_NAMES)       # information_schema, column_name, …
-    return allowed
+## Part B — check PySpark code too
+For fenced blocks tagged `python` or `pyspark` (and untagged blocks that parse as Python
+but not as SQL), use Python's `ast` module:
+- `spark.sql("...")` string args → send to the existing SQL name extraction
+  (handle f-strings / `ast.JoinedStr` by replacing `{...}` parts with a placeholder).
+- `F.col("x")` / `col("x")` → add `x` to the used names.
+- `df["x"]` subscripts → add `x`, but do not fail on the 16 result fields or obvious
+  dict lookups (keep false failures low).
+- Flag as unsafe and fail: `.write`, `saveAsTable`, `insertInto`, `dbutils.fs.rm`,
+  `spark.catalog.dropTable`.
+- A python block that does not parse at all → fail with a clear error.
+Use a Markdown parser (e.g. `markdown-it-py`) to extract fenced blocks if the current
+code uses a regex; pin any new dependency in `pyproject.toml` and run `uv lock`.
 
-Keep the parts you already have: aliases and CTEs defined inside each SQL statement are added per statement, and {...} f-string placeholders are skipped.
+## Rules
+- Failures raise the existing `SttmError` with code `invalid_output` and a message
+  listing the offending names, e.g. `unknown names: ['status']`.
+- Do not change any other validation rule, budget, or the STTM_POC_PUBLISH_UNVALIDATED
+  behaviour.
+- Keep the old destructive-SQL regex in place.
 
-What changes
-Cell	Before	After
-Source/target table and column	every word	the whole name + its dotted parts
-Transformation hash_key(customer_id,'md5')	hash_key, customer_id, md5	customer_id only
-Transformation "trim spaces" (plain English)	trim, spaces	nothing
-Notes "status is derived from order date"	status, order, date, …	nothing
-Things to get right
-Lower-case everything, on both the allowed set and the names you check, and strip backticks. Spark ignores case in names, so `Customer_ID` must match customer_id.
-Add the 16 result fields explicitly. Otherwise every file fails, because records_failed isn't in the CSV.
-Use the parser's field names. Header aliases mean the raw CSV headers vary, so read from the parsed row fields, not from header text.
-Tests to add
-A note mentioning status, plus generated SQL that uses status → rejected (this is the case the old version missed).
-A transformation hash_key(customer_id,'md5') with SQL using customer_id → passes.
-SQL using records_failed and run_id → passes.
-SQL using `Customer_ID` when the CSV says customer_id → passes.
+## Tests (add to tests/test_sttm.py)
+1. Note mentions `status`; generated SQL uses `status` → rejected.
+2. Transformation `hash_key(customer_id,'md5')`; SQL uses `customer_id` → passes.
+3. SQL uses `run_id` and `records_failed` → passes.
+4. SQL uses `` `Customer_ID` `` when CSV has `customer_id` → passes.
+5. Plain-English transformation "trim spaces"; SQL uses `spaces` → rejected.
+6. Python block with `F.col("loyalty_tier")` (not in mapping) → rejected.
+7. Python block with `df.write.saveAsTable(...)` → rejected.
+8. Python block using `F.col("id")` and `results["status"]` → passes.
+9. Qualified table `gen_dev.demo_silver.customer` in SQL → passes.
+Run the full STTM test suite; all existing tests must still pass.
 
-After that, run it on a few real generated files and check that no good file gets rejected. Tightening the list is exactly what could cause false rejections, so that's the risk to watch.
+## Done means
+- Summary of Step 0 findings.
+- Diff of `validation.py`, tests, and any dependency change.
+- A short entry in `STTM_DECISIONS.md`: why free-text cells were removed from the
+  allowlist, the PySpark scanning added, and known limits (SQL built by concatenation or
+  `.format()` is not checked).
+- List anything you were unsure about instead of guessing.
