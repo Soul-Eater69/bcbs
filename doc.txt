@@ -1,5 +1,26 @@
-#	Gap	Why it matters	Fix
-1	Column coverage is probably a text search	"id" in text also matches customer_id, or the word in a comment, so a missing column can pass	Parse the data-model table row by row; match exact column names
-2	Made-up columns aren't detected	Coverage only checks that every CSV column appears, not that nothing extra appears	Parse the SQL with sqlglot (Spark dialect), extract every table and column, and fail on anything not in the mapping
-3	SQL isn't parsed	A syntax error passes validation and only fails when someone runs it	Parse each SQL block with sqlglot inside validate_markdown
-4	Destructive or unsafe SQL isn't blocked	Nothing stops DROP, DELETE, INSERT, MERGE or a production catalog in the output
+Yes, it's a solid implementation and it closes the four gaps. There are three things I'd tighten or verify before relying on it.
+
+1. Allowing "any word that appears in the CSV rows" is too loose.
+That includes free text from the transformation and notes cells. If a note says "status is derived from the order date", then status, order and date all become allowed names, so a made-up status column would pass. A tighter list would include only:
+
+names from the structured fields (source and target table and column cells), and
+identifiers sqlglot extracts from transformation expressions.
+
+Measure false failures before tightening it, though. Loose for now is defensible.
+
+2. PySpark is a real gap if the skill files are mostly PySpark.
+If the generated checks mostly use F.col("x") and df["x"], the made-up-name check covers only a small part of the output. Look at a couple of real generated files to see how much is SQL versus DataFrame code. If DataFrame code dominates, Python's ast module can extract string arguments from F.col(...), df[...] and .select(...) without much work. The same pass can block destructive Python that the SQL check never sees: .write, saveAsTable, dbutils.fs.rm, spark.catalog.dropTable. Right now only SQL is restricted to read-only.
+
+3. Check it on real generations before merging, and consider warn-only mode first.
+86 unit tests passing doesn't tell you the false-failure rate. Failure is final and there's no repair round, so one false rejection means the user gets nothing. I'd:
+
+run 5–10 real mappings and read every rejection reason;
+confirm the 16 result fields (run_id, records_failed, …) and any generated temp names don't trip the unknown-name check, since they aren't in the CSV;
+or ship the new checks as warnings first, log them for a few days, then make them blocking once you know how often they misfire.
+
+Smaller points:
+
+Spark identifiers are case-insensitive and can be backtick-quoted, so make sure the name comparison normalises both. Otherwise `Customer_ID` vs customer_id will be a false failure.
+SQL built with .format() or string concatenation won't look like SQL to the heuristic and is silently skipped. That's fine to accept, but know it's there.
+Keeping the old regex alongside sqlglot is fine as a second safety net. Note in STTM_DECISIONS.md that the regex is redundant and can be removed later.
+Pinning sqlglot explicitly is the right call.
