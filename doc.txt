@@ -1,14 +1,12 @@
-echo "Starting request..."
+okay the type checkiing should be in validate markdown or context
 
-curl -sS -i \
-  --connect-timeout 10 \
-  --max-time 30 \
-  -H "Authorization: Bearer $TOKEN" \
-  -w '\nHTTP Status: %{http_code}\nResponse Size: %{size_download} bytes\nTotal Time: %{time_total}s\n' \
-  "$URL"
+Put it mainly in validate_markdown, with one small check in validate_context.
 
-echo "Curl exit code: $?"
+validate_markdown handles the main type check. The generator LLM writes types into the Markdown (the data-model table, CASTs, type assertions), so that's where they can be wrong. Compare each column's type in the file with Target Data Type in the parsed rows, after normalising aliases (INT/INTEGER, STRING/VARCHAR). A different precision, like DECIMAL(18,2) vs DECIMAL(10,2), should fail.
 
+validate_context gets a key-type check only. The context doesn't contain types, so there's nothing to compare there. But it does contain the business keys the LLM chose, so look up each key's type in the rows and reject unsuitable ones: FLOAT/DOUBLE, BOOLEAN, MAP/ARRAY/STRUCT. Doing that here catches a bad key choice before any generator tokens are spent.
 
+So:
 
-curl -fsS -H "Authorization: Bearer $TOKEN" "$URL" | python3 -c 'import json,sys; print("\n".join(f["name"] for f in json.load(sys.stdin)["value"] if "file" in f))'
+validate_context asks whether the LLM picked keys whose types make sense.
+validate_markdown asks whether the generator wrote the correct type for every column.
