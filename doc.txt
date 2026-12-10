@@ -1,26 +1,55 @@
-Yes, it's a solid implementation and it closes the four gaps. There are three things I'd tighten or verify before relying on it.
+Build the allowed set only from cells that actually contain names, and pull names out of transformation expressions with sqlglot rather than splitting text into words.
 
-1. Allowing "any word that appears in the CSV rows" is too loose.
-That includes free text from the transformation and notes cells. If a note says "status is derived from the order date", then status, order and date all become allowed names, so a made-up status column would pass. A tighter list would include only:
+The fix
+python
+import sqlglot
+from sqlglot import exp
 
-names from the structured fields (source and target table and column cells), and
-identifiers sqlglot extracts from transformation expressions.
+NAME_FIELDS = ("source_table", "source_column", "target_table", "target_column")
 
-Measure false failures before tightening it, though. Loose for now is defensible.
+def build_allowed_names(rows, ctx) -> set[str]:
+    allowed = set()
 
-2. PySpark is a real gap if the skill files are mostly PySpark.
-If the generated checks mostly use F.col("x") and df["x"], the made-up-name check covers only a small part of the output. Look at a couple of real generated files to see how much is SQL versus DataFrame code. If DataFrame code dominates, Python's ast module can extract string arguments from F.col(...), df[...] and .select(...) without much work. The same pass can block destructive Python that the SQL check never sees: .write, saveAsTable, dbutils.fs.rm, spark.catalog.dropTable. Right now only SQL is restricted to read-only.
+    # 1. Structured name cells, taken whole, plus each part of qualified names
+    for r in rows:
+        for field in NAME_FIELDS:
+            value = getattr(r, field, None)
+            if value:
+                allowed.add(value.lower())                  # gen_dev.demo_silver.customer
+                allowed.update(p.lower() for p in value.split("."))  # gen_dev, demo_silver, customer
 
-3. Check it on real generations before merging, and consider warn-only mode first.
-86 unit tests passing doesn't tell you the false-failure rate. Failure is final and there's no repair round, so one false rejection means the user gets nothing. I'd:
+    # 2. Names inside transformation expressions, parsed (not split into words)
+    for r in rows:
+        if r.transformation:
+            try:
+                tree = sqlglot.parse_one(r.transformation, read="spark")
+                allowed.update(c.name.lower() for c in tree.find_all(exp.Column))
+                allowed.update(t.name.lower() for t in tree.find_all(exp.Table))
+            except sqlglot.errors.ParseError:
+                pass  # plain-English transformation: contributes no names
 
-run 5–10 real mappings and read every rejection reason;
-confirm the 16 result fields (run_id, records_failed, …) and any generated temp names don't trip the unknown-name check, since they aren't in the CSV;
-or ship the new checks as warnings first, log them for a few days, then make them blocking once you know how often they misfire.
+    # 3. Everything that's legitimately not in the CSV
+    allowed.update(c.lower() for c in ctx.catalogs)
+    allowed.update(RESULT_FIELDS)        # run_id, records_failed, … (the 16 fields)
+    allowed.update(METADATA_NAMES)       # information_schema, column_name, …
+    return allowed
 
-Smaller points:
+Keep the parts you already have: aliases and CTEs defined inside each SQL statement are added per statement, and {...} f-string placeholders are skipped.
 
-Spark identifiers are case-insensitive and can be backtick-quoted, so make sure the name comparison normalises both. Otherwise `Customer_ID` vs customer_id will be a false failure.
-SQL built with .format() or string concatenation won't look like SQL to the heuristic and is silently skipped. That's fine to accept, but know it's there.
-Keeping the old regex alongside sqlglot is fine as a second safety net. Note in STTM_DECISIONS.md that the regex is redundant and can be removed later.
-Pinning sqlglot explicitly is the right call.
+What changes
+Cell	Before	After
+Source/target table and column	every word	the whole name + its dotted parts
+Transformation hash_key(customer_id,'md5')	hash_key, customer_id, md5	customer_id only
+Transformation "trim spaces" (plain English)	trim, spaces	nothing
+Notes "status is derived from order date"	status, order, date, …	nothing
+Things to get right
+Lower-case everything, on both the allowed set and the names you check, and strip backticks. Spark ignores case in names, so `Customer_ID` must match customer_id.
+Add the 16 result fields explicitly. Otherwise every file fails, because records_failed isn't in the CSV.
+Use the parser's field names. Header aliases mean the raw CSV headers vary, so read from the parsed row fields, not from header text.
+Tests to add
+A note mentioning status, plus generated SQL that uses status → rejected (this is the case the old version missed).
+A transformation hash_key(customer_id,'md5') with SQL using customer_id → passes.
+SQL using records_failed and run_id → passes.
+SQL using `Customer_ID` when the CSV says customer_id → passes.
+
+After that, run it on a few real generated files and check that no good file gets rejected. Tightening the list is exactly what could cause false rejections, so that's the risk to watch.
