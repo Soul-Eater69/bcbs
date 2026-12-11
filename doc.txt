@@ -1,80 +1,14 @@
-# Task: update validate_markdown in validation.py
-
-Principle: block only problems that make the generated skill wrong, unsafe, or unable
-to run. Everything that is just format/tidiness becomes a warning. Do not change how
-any rule detects problems unless this prompt says so.
-
-## Step 0 — check first, change nothing yet
-Confirm and report:
-1. Whether rule 20 (invented names) currently allows the 16 RESULT_FIELDS in SQL.
-   It must NOT: result fields are allowed only in Python report code.
-2. Which layers rule 26 (no `...` ellipsis in Python) applies to.
-3. Whether any type check exists outside the Section 5 data-model tables (CASTs).
-
-## Part 1 — results variable: accept any case, require consistency
-Rules 10 and 11 currently require the exact text `RESULTS`. The LLM sometimes writes
-`results`, which is valid code but gets rejected.
-- Find the variable that is assigned an empty list and receives `.append(...)` calls of
-  dicts with the 16 result fields. Accept any name and any case.
-- Require that exact same name everywhere it's used (assignment, every `.append`,
-  print_summary). Mixing `results` and `RESULTS` must still FAIL — Python is
-  case-sensitive and it would crash with NameError.
-
-## Part 2 — split rules into blocking and warning
-Blocking (raise invalid_output, nothing saved — current behaviour):
-- 2   no unresolved <placeholders>
-- 7, 18, 19  merge into ONE "no writes/DDL/deletes" rule (SQL and Python)
-- 8   Python blocks parse
-- 9   result dicts have exactly the 16 ordered RESULT_FIELDS keys
-- 10  results list exists and is appended to (as changed in Part 1)
-- 12  log_result(...) doesn't mix **dict with explicit keywords
-- 13  x.eqNullSafe(x) self-comparison rejected
-- 15  each mapped column has a row in a data-model table
-- 16  data-model type matches the STTM type
-- 17  SQL parses
-- 20  no invented names
-- 22  required V-checks present (including transformation-driven ones)
-- 24  default catalogs don't leak into code when real catalogs were supplied
-- 26  no `...` in Python
-
-Warning (do NOT fail the run; log each one and include a `warnings` list in the result
-metadata/outcome so it's visible; still publish):
-- 1, 4  # SKILL: title / exactly one top-level # heading
-- 5, 6  no duplicate sections / sections exactly 0–11 in order
-- 11    print_summary references results, calls print, uses "failure_sample"
-- 21    V-check declared category matches
-- 23    supplied catalogs appear in Sections 3 and 7
-- 25    assumption note when catalogs were assumed
-
-Remove / reduce:
-- 3   remove (unclosed fences already break parsing in 8/17)
-- 14  reduce to "target table name appears in Section 5" only (15 covers columns)
-
-## Part 3 — follow-ups
-- Rule 20: if Step 0 shows result fields are allowed in SQL, remove them from the SQL
-  allowed set. SQL aliases (e.g. `AS records_failed`) stay allowed via existing alias
-  handling.
-- Rule 26: apply to all layers, not Silver only.
-- New blocking rule: types in SQL `CAST(col AS T)` and PySpark `.cast("T")` /
-  `.cast(T())` on mapped target columns must match the STTM Target Data Type, using the
-  same alias normalisation and precision rules as rule 16.
-
-## Tests (tests/test_sttm.py)
-1. `results = []` + `results.append(...)` → passes.
-2. `RESULTS = []` + `RESULTS.append(...)` → passes.
-3. `results = []` + `RESULTS.append(...)` → fails.
-4. Sections out of order → passes with a warning recorded.
-5. Missing "failure_sample" in print_summary → passes with a warning recorded.
-6. Write command (`.write`, `INSERT INTO`, `DROP TABLE`) → fails.
-7. `SELECT ... FROM <mapped table> WHERE status = 'A'` with no mapped status column → fails.
-8. `...` in Python in a Gold/Silver/any layer skill → fails.
-9. `CAST(id AS INT)` when STTM says BIGINT → fails; `CAST(id AS BIGINT)` → passes.
-10. `.cast("int")` when STTM says BIGINT → fails.
-Update any existing tests whose expectation changed from fail to warning, and say which.
-
-## Done means
-- Step 0 findings.
-- Final table: rule number, name, blocking or warning, function name, test covering it.
-- All STTM tests pass.
-- Amendment in STTM_DECISIONS.md explaining the blocking/warning split and why.
-- List anything you weren't sure about instead of guessing.
+Proceed with your adjustments:
+1. Keep "required sections present" (the ones other rules read: 3, 5, 6, 7) blocking
+   with a clear "Section N missing" error. Only exact order and duplicate sections become
+   warnings. Rule 23 skips when Section 3 or 7 is absent.
+2. Keep rule 3 (unclosed fence) inside the parser, blocking.
+3. CAST rule: ignore TRY_CAST, only target-side casts on mapped target columns, and ship
+   it as a WARNING for now.
+4. Rule 26: check SKILL.md first. Block `...` only inside executable code blocks; if
+   SKILL.md allows it for Gold, keep Gold exempt and tell me the line.
+5. Rule 11: block if print_summary is missing or never called with the results list;
+   warn only for the cosmetic parts (print call, "failure_sample" string).
+6. Warnings go into the debug JSON and the answer text, not into the published artifact.
+Everything else as written. Update tests and STTM_DECISIONS.md, then show me the final
+rule table.
