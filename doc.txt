@@ -1,15 +1,9 @@
-Description
+Tested skill-file generation on several STTM subsets (first10, first20, first50 and the full 95-row Jira epic mapping), including 10 repeated runs on full95. What we saw in generation:
 
-As a Developer,
-I need to validate that DeliA's supervisor correctly routes STTM skill-file requests to the STTM deep agent, and that the generated skill file is reliable and passes validation,
-So that users can upload a mapping CSV in normal DeliA chat and get a consistent, correct data-validation skill file.
-
-Acceptance Criteria
-
-Given a user uploads an STTM mapping CSV in a DeliA conversation
-When the user asks DeliA to generate a validation skill from that mapping
-Then the supervisor routes the request to the STTM deep agent, the skill file is generated, it passes validation, and it's saved with a working download link.
-
-Given the same mapping is submitted multiple times
-When the skill file is generated each time
-Then the same set of checks is produced, and any skipped checks state a clear, correct reason.
+Output isn't consistent between runs. The same mapping gives different checks, or different skip decisions, each time.
+Larger mappings produce very long files (1,100–1,800 lines), and quality drops as length grows.
+Columns that come from another table (sprint/release) are handled wrongly: the AI reads them from the wrong table, substitutes empty values, or joins incorrectly.
+Some checks don't really check anything (e.g. a hard-coded PASS, or one check reusing another's logic).
+It sometimes invents details, such as a wrong row count or a label not in the file.
+Skip reasons are sometimes wrong or contradict other parts of the file.
+Our validator wrongly rejected some good outputs (3 of 10 full95 runs).
