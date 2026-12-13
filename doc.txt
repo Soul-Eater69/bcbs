@@ -1,12 +1,15 @@
-Stage 1 approved. Before Stage 2:
-- Confirm which columns V15 covers and why V09 is skipped while V15 is included.
-- Confirm V_LAST's skip reason, and account for all 95 rows (87 + 6 + which 2?).
-- Commit sttm-envelope-stage1 locally (no push).
+Description
 
-Then proceed with Stage 2 as specified, plus:
-- Add a test-only setting STTM_ASSUME_SINGLE_VALUED_LOOKUPS (default false). When true,
-  cardinality_unknown lookups are treated as single-valued so lookup-dependent checks
-  are INCLUDED and go through the envelope path. Mark this assumption in the notes.
-- Measurement script: run full95 in envelope mode with the setting off and on, plus one
-  more mapping with CASE/COALESCE/cast/hash transformations. Append results to
-  docs/STTM_RUN_FINDINGS.md alongside the single-mode baseline.
+As a Developer,
+I need to validate that DeliA's supervisor correctly routes STTM skill-file requests to the STTM deep agent, and that the generated skill file is reliable and passes validation,
+So that users can upload a mapping CSV in normal DeliA chat and get a consistent, correct data-validation skill file.
+
+Acceptance Criteria
+
+Given a user uploads an STTM mapping CSV in a DeliA conversation
+When the user asks DeliA to generate a validation skill from that mapping
+Then the supervisor routes the request to the STTM deep agent, the skill file is generated, it passes validation, and it's saved with a working download link.
+
+Given the same mapping is submitted multiple times
+When the skill file is generated each time
+Then the same set of checks is produced, and any skipped checks state a clear, correct reason.
