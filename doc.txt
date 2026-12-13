@@ -1,14 +1,122 @@
-Proceed with your adjustments:
-1. Keep "required sections present" (the ones other rules read: 3, 5, 6, 7) blocking
-   with a clear "Section N missing" error. Only exact order and duplicate sections become
-   warnings. Rule 23 skips when Section 3 or 7 is absent.
-2. Keep rule 3 (unclosed fence) inside the parser, blocking.
-3. CAST rule: ignore TRY_CAST, only target-side casts on mapped target columns, and ship
-   it as a WARNING for now.
-4. Rule 26: check SKILL.md first. Block `...` only inside executable code blocks; if
-   SKILL.md allows it for Gold, keep Gold exempt and tell me the line.
-5. Rule 11: block if print_summary is missing or never called with the results list;
-   warn only for the cosmetic parts (print call, "failure_sample" string).
-6. Warnings go into the debug JSON and the answer text, not into the published artifact.
-Everything else as written. Update tests and STTM_DECISIONS.md, then show me the final
-rule table.
+# Task: STTM "envelope" generation mode (structured checks + free SQL)
+
+## Goal
+Add a new generation mode where:
+- CODE decides which V-checks apply (catalogue), builds joins for lookups (registry),
+  writes the notebook skeleton and the universal checks (templates), runs every query,
+  computes PASS/FAIL and logs results, and stitches the final Markdown.
+- The LLM returns, per conditional/custom check, a small JSON "envelope" containing a
+  FREE Spark SQL query plus declared intent (tables, joins, columns). The LLM keeps full
+  SQL flexibility (CTEs, window functions, aggregations); code verifies the envelope.
+Background: docs/STTM_RUN_FINDINGS.md (10 full95 runs, 0 passed).
+
+Add STTM_GENERATION_MODE = "single" | "envelope" (default "single"). "single" must keep
+today's behaviour and tests unchanged.
+
+## STAGE 1 — foundation (no LLM changes). Stop and report after this stage.
+
+Step 0 (read-only): report the current generate_items flow; where the parsed STTM rows,
+MappingContext, catalogs and load mode live; the exact current notebook layout (sections
+0–11, helper names like ENV_CONFIG, table registry, RESULTS, log_result,
+record_skipped_check, print_summary); and the current matrix definitions of every V-check.
+
+1. Lookup registry (new module, e.g. components/sttm/lookups.py):
+   - From parsed rows, find columns sourced from a table other than the main source.
+   - Use REFERENCE_ENTITY_COLUMN_IDENTIFIER rows (e.g. row 38 sprintsLatest →
+     idp_sprint_gold.sprintId, row 43 fixVersionsLatest → idp_release_gold.versionId)
+     to record each lookup: alias, table, join (main col → lookup col), source row id.
+   - Lookup-derived rows with no resolvable join → recorded as unresolved with a reason.
+   - Flag possibly multi-valued join columns (e.g. names ending in "s"/"Latest" lists are
+     unknown) as "cardinality_unknown"; do not guess.
+
+2. Check catalogue (new module, e.g. components/sttm/check_catalog.py):
+   - One entry per V-check (V01–V05, V06–V15, V16a–c, V_LAST, V_CUSTOM): kind
+     (universal / conditional), trigger (pattern or field), required inputs.
+   - select_checks(rows, ctx, lookups) → INCLUDE list (check_id + columns + lookups
+     available) and SKIP list (check_id + reason built from the missing input).
+   - Same input must always give the same output.
+   - Load mode missing → "full" with an assumption note (affects V03).
+
+3. Skeleton + universal templates (new module, e.g. components/sttm/render.py):
+   - Render the fixed notebook parts (config, table registry, results list, log_result,
+     record_skipped_check, timing, print_summary, section layout, row counts, catalogs)
+     in code, matching today's section structure.
+   - Templates for V01 (per table), V02 (every table), V03 (load-mode aware), V04, V05
+     (its own logic, not V04's), V16a, V16b, V16c, V_LAST.
+   - Skipped checks rendered via record_skipped_check with the catalogue's reason.
+
+Stage 1 tests: registry on the full95 file finds the sprint and release lookups from rows
+38/43; select_checks is deterministic and skips FK/lookup checks whose joins are missing;
+rendered skeleton + universal checks pass the existing whole-file structural rules; V05
+template differs from V04.
+STOP. Report: the catalogue table (check → include/skip for full95, with reasons), the
+lookup registry output, and anything unclear (e.g. cardinality of sprintsLatest).
+
+## STAGE 2 — envelope generation, validation, stitching
+
+4. Envelope schema (Pydantic):
+   check_id: str; columns: list[str]; description: str; tables_used: list[str];
+   joins: list[{left, right, source}] where source ∈ {"business_key", "sttm_row_<n>",
+   "custom"}; query: str; notes: list[str] = []; extra: bool = false; extra_reason: str|null
+
+   Query contract: a single Spark SQL SELECT returning exactly one row and one numeric
+   column = number of failing rows.
+
+5. Generation:
+   - Send only the INCLUDE conditional/custom checks (not universal ones) to the LLM,
+     with: the relevant STTM rows, the context, the lookup registry, allowed tables and
+     their columns, and the envelope schema. Ask for a JSON list of envelopes.
+   - Batch row-wise (STTM_BATCH_SIZE default 12, STTM_BATCH_OUTPUT_TOKENS default 5000,
+     STTM_MAX_BATCHES default 8), batches in parallel.
+   - LLM may add extra checks only with extra=true and extra_reason.
+
+6. Per-envelope validation (deterministic, blocking per item):
+   a. Schema valid; check_id in INCLUDE list (or extra=true).
+   b. query parses as exactly one SELECT (sqlglot, spark); no DDL/DML.
+   c. Result shape: single aggregate column (best effort from the AST).
+   d. Tables in query == tables_used, all allowed (source, target, registered lookups).
+   e. Every column belongs to the table/alias it is read from (STTM + lookup columns).
+   f. Joins in query match declared joins; each join is business_key, an sttm_row
+      from the registry, or "custom" (allowed, flagged as a warning).
+   g. No always-true joins (ON TRUE, ON 1=1, CROSS JOIN, lit(True)).
+   h. No placeholders left in query.
+   Error messages name the check_id, the field, and the offending snippet.
+
+7. Retry and skip:
+   - Collect failed envelopes; ONE retry call with only those items + their errors.
+   - Still failing → record as skipped check with the error as reason + warning.
+   - Missing INCLUDE check after retry → skipped with reason "generation failed: …".
+   - Skipped ratio over STTM_MAX_SKIPPED_RATIO (default 0.2) → fail with invalid_output.
+
+8. Stitching:
+   - For each valid envelope, code renders: matrix row (from check_id/columns/
+     description), a code block that runs the query, reads the count, computes status,
+     times it, and calls log_result; notes go into an assumptions/notes section.
+   - Extra checks rendered in a separate "Additional checks" subsection.
+   - Combine with Stage 1 skeleton + universal checks into the final Markdown.
+
+9. Finish:
+   - Run existing whole-file validation (should be mostly trivially satisfied).
+   - Review LLM runs as today (keep it blocking for now); log its findings.
+   - Publish as today. Warnings + skipped checks + custom joins in debug JSON and answer.
+
+Logging per run: mode, include/skip counts, batches, envelopes failed first pass, fixed
+by retry, skipped, custom joins used, tokens per batch, total time.
+
+Stage 2 tests (mock the LLM):
+- valid envelope → rendered block runs query and computes status in code
+- sprintName read from silver.epic → rejected (column/table mismatch)
+- join on ON TRUE → rejected
+- declared join sttm_row_38 but query joins on a different column → rejected
+- tables_used missing a table the query uses → rejected
+- window-function V_CUSTOM envelope with valid tables/joins → accepted
+- extra check without extra_reason → rejected
+- failed item fixed by retry → included; failed twice → skipped with reason
+- same input twice → same INCLUDE/SKIP lists
+- mode "single" → unchanged behaviour
+
+## Done means
+- Stage 1 report (stop there first), then Stage 2 code + tests, all STTM tests passing.
+- STTM_DECISIONS.md entry describing the envelope mode, schema, contract, and policies.
+- A measurement script: run N times per mode on a given CSV, record pass/fail, failing
+  rules, skipped checks, tokens, time; append results to docs/STTM_RUN_FINDINGS.md.
