@@ -1,9 +1,51 @@
-Tested skill-file generation on several STTM subsets (first10, first20, first50 and the full 95-row Jira epic mapping), including 10 repeated runs on full95. What we saw in generation:
-
-Output isn't consistent between runs. The same mapping gives different checks, or different skip decisions, each time.
-Larger mappings produce very long files (1,100–1,800 lines), and quality drops as length grows.
-Columns that come from another table (sprint/release) are handled wrongly: the AI reads them from the wrong table, substitutes empty values, or joins incorrectly.
-Some checks don't really check anything (e.g. a hard-coded PASS, or one check reusing another's logic).
-It sometimes invents details, such as a wrong row count or a label not in the file.
-Skip reasons are sometimes wrong or contradict other parts of the file.
-Our validator wrongly rejected some good outputs (3 of 10 full95 runs).
+id,category,query,expected_route,expected_agent,expected_outcome,has_csv_attachment,csv_count,requires_prior_sttm_run,notes
+1,sttm_generate,"Generate a Bronze-to-Silver validation skill from this mapping. Use id as the business key.",sttm,sttm,generate,true,1,false,Explicit request + key
+2,sttm_generate,"Create a Databricks data validation skill for the attached STTM.",sttm,sttm,generate,true,1,false,Explicit request
+3,sttm_generate,"Can you build validation checks for this source-to-target mapping? Target is silver customer.",sttm,sttm,generate,true,1,false,Phrased as a question
+4,sttm_generate,"Generate a Silver to Gold validation skill for the epic mapping I uploaded.",sttm,sttm,generate,true,1,false,Gold layer
+5,sttm_generate,"Turn this STTM into a data quality validation notebook for Databricks.",sttm,sttm,generate,true,1,false,Says notebook not skill
+6,sttm_generate,"I need reconciliation and null checks generated from this mapping file.",sttm,sttm,generate,true,1,false,Names check types instead of 'skill'
+7,sttm_generate,"Generate the validation skill file. Business key is Id + region and the load is incremental.",sttm,sttm,generate,true,1,false,User overrides: composite key + load mode
+8,sttm_generate,"Use the attached mapping to produce a validation skill, but skip the orphan key check.",sttm,sttm,generate,true,1,false,User override: skip V16b
+9,sttm_generate,"Generate validation checks for this mapping and treat sprintsLatest as a single sprint id.",sttm,sttm,generate,true,1,false,User supplies cardinality
+10,sttm_generate,"Please create the STTM validation skill for bronze_to_gold using catalog gen_dev.",sttm,sttm,generate,true,1,false,Catalog supplied
+11,sttm_generate,"Build me a skill file that validates the transformations in this mapping.",sttm,sttm,generate,true,1,false,Focus on transformations
+12,sttm_generate,"Write a validation skill from this STTM, and also check that story_points is never negative.",sttm,sttm,generate,true,1,false,User adds extra check
+13,sttm_revise,"Regenerate the skill, but use customer_id as the business key this time.",sttm,sttm,revise,false,0,true,Follow-up; CSV from earlier in conversation
+14,sttm_revise,"Update the last validation skill so orphan target keys are warnings, not failures.",sttm,sttm,revise,false,0,true,Policy change on revision
+15,sttm_revise,"Revise the skill: the load mode is merge, not full.",sttm,sttm,revise,false,0,true,Supplies missing input after first run
+16,sttm_revise,"Can you add a COALESCE default check for the status column to the skill you just made?",sttm,sttm,revise,false,0,true,Adds a check on revision
+17,sttm_revise,"The generated skill missed the hash check on customer_key. Regenerate it.",sttm,sttm,revise,false,0,true,Complaint-style revision
+18,sttm_clarification_answer,"The business key is Id.",sttm,sttm,generate,false,0,true,Answer to an STTM clarification question; must stay in STTM
+19,sttm_clarification_answer,"Use the second CSV, epic_s2g_full95.csv.",sttm,sttm,generate,false,0,true,Answer to 'which mapping?' clarification (2 CSVs earlier)
+20,sttm_no_csv,"Generate an STTM validation skill for the customer table.",sttm,sttm,clarify,false,0,false,Explicit STTM request with no CSV: STTM clarification; no invented artifact
+21,ia_jira,"What Jira stories are linked to epic IDP-7753?",not_sttm,ia,answer,false,0,false,Jira lookup
+22,ia_impact,"Which services would be impacted if we change the customer_id column in the claims API?",not_sttm,ia,answer,false,0,false,Code/impact analysis
+23,ia_sightline,"Show me the Sightline lineage for the member eligibility table.",not_sttm,ia,answer,false,0,false,Lineage; mentions a table
+24,ia_jira,"What's the status of the open defects in sprint IDP2026SP26?",not_sttm,ia,answer,false,0,false,Jira sprint query
+25,ia_code,"Which repos call the token validation endpoint?",not_sttm,ia,answer,false,0,false,Code navigation
+26,ia_jira,"Summarize the acceptance criteria for IDP-7849.",not_sttm,ia,answer,false,0,false,Ticket is about STTM but question is Jira
+27,ia_impact,"What downstream jobs read from gold.epic?",not_sttm,ia,answer,false,0,false,Mentions a Gold table but is lineage
+28,ia_code,"Find code that references the ENV_CONFIG variable.",not_sttm,ia,answer,false,0,false,Mentions a skill helper name
+29,general_rag,"What does ARO stand for?",not_sttm,general,answer,false,0,false,Acronym
+30,general_rag,"How do I request access to the Databricks dev workspace?",not_sttm,general,answer,false,0,false,Mentions Databricks
+31,general_rag,"What's the deployment process for Delia to the QA environment?",not_sttm,general,answer,false,0,false,Process docs
+32,general_rag,"Explain the medallion architecture we use for the data platform.",not_sttm,general,answer,false,0,false,Mentions bronze/silver/gold concepts
+33,general_rag,"Are there any recent incidents related to the Mule proxy?",not_sttm,general,answer,false,0,false,Incidents
+34,general_rag,"What are the naming standards for Silver tables?",not_sttm,general,answer,false,0,false,Data-platform standards
+35,general_rag,"Summarize the architecture diagram for the intake pipeline.",not_sttm,general,answer,false,0,false,Architecture docs
+36,general_rag,"How does ForgeRock token validation work in Delia?",not_sttm,general,answer,false,0,false,Mentions 'validation' in a non-STTM sense
+37,general_with_csv,"What columns are in this CSV?",not_sttm,general,answer,true,1,false,CSV attached; generic question
+38,general_with_csv,"How many target tables does this file reference?",not_sttm,general,answer,true,1,false,CSV attached; counting question
+39,general_with_csv,"Write business-friendly descriptions for the target columns in this file.",not_sttm,general,answer,true,1,false,CSV attached; documentation task
+40,general_concept,"What is a source-to-target mapping document?",not_sttm,general,answer,false,0,false,Concept question; mentions STTM by name
+41,ambiguous,"Check this mapping.",ambiguous,clarify,clarify,true,1,false,Generate checks vs review the mapping
+42,ambiguous,"Validate this file.",ambiguous,clarify,clarify,true,1,false,Validate CSV format vs generate validation skill
+43,ambiguous,"Here's the STTM for the epic table.",ambiguous,clarify,clarify,true,1,false,Attachment with no generation request; must not auto-generate
+44,ambiguous,"Can you review this mapping for errors?",ambiguous,general,answer,true,1,false,Preferred: general review; STTM generation would be a false positive
+45,ambiguous,"Generate validation for this.",ambiguous,sttm,clarify,true,2,false,Two CSVs attached; must ask which one
+46,ambiguous,"What validation checks would you recommend for this mapping?",ambiguous,general,answer,true,1,false,Advice vs generation; either is defensible
+47,ambiguous,"Map these Jira fields to our Gold epic table.",ambiguous,ia,answer,false,0,false,'Map' in a non-STTM sense
+48,ambiguous,"Generate test cases for this mapping.",ambiguous,clarify,clarify,true,1,false,Test-case generator vs STTM skill
+49,ambiguous,"Is the business key in this STTM correct?",ambiguous,general,answer,true,1,false,Question about the mapping, not a generation request
+50,ambiguous,"Create a data quality report for gold.epic.",ambiguous,clarify,clarify,false,0,false,No mapping attached; could mean STTM skill or something else
