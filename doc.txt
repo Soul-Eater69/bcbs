@@ -1,21 +1,41 @@
-The last run failed on one item: epic-s2g-v04-id-uniqueness. The retry SQL is
-correct: a LEFT SEMI JOIN from the target table to a CTE of duplicate IDs
-built from the same target table. The validator rejected it because `joins` is empty.
+Change of approach: the validator checks facts, not SQL structure.
+The LLM may write SQL in any valid style (CTEs, subqueries, CROSS JOIN,
+semi joins, self-joins, <=>). Structure and meaning are the reviewer's job.
 
-Fix in item_validation.py:
-1. Self-joins: if both sides of a JOIN resolve (via the existing CTE/subquery
-   resolution) to the same base table, the join needs no declared STTM join.
-   Do not trigger "SQL JOIN condition is not supported by a declared STTM join".
-   This must be general (any check_id), not a V04 special case.
-2. Joins between two DIFFERENT base tables still require a declared join (unchanged).
-3. If a side can't be resolved, keep the existing behaviour (warning to the reviewer).
+In item_validation.py:
+
+KEEP as blocking errors (each prefixed with item_id):
+- SQL parses with sqlglot (Spark dialect)
+- read-only (SELECT/WITH only; no INSERT/UPDATE/DELETE/MERGE/DROP/CREATE etc.)
+- no placeholders in identifiers/literals (existing sqlglot-tree check)
+- columns resolved to real base tables exist in the allowed names
+  (keep the scope/CTE resolution; names defined inside the query are allowed)
+- outer SELECT returns records_checked and records_failed
+- metadata relations bindable (no system.*)
+- every Join.source_row refers to a real STTM row
+
+REMOVE entirely (no error, no warning):
+- "A declared STTM join is not used by the SQL query"
+- "SQL JOIN must compare mapped columns using a declared STTM join"
+- "SQL JOIN condition is not supported by a declared STTM join"
+- "SQL JOIN must use an explicit ON condition" / CROSS JOIN rejection
+- the self-join and business-key join exemptions (no longer needed)
+Remove the generator prompt rule banning CROSS JOIN that was just added.
+
+Reviewer:
+- Reviewer payload includes each item's `joins` (with the cited STTM row text) and its SQL.
+- Add to the reviewer prompt: "Check that each SQL join is justified by a cited
+  STTM row or is a source-to-target join on the business key, and that the SQL
+  does not create row explosion between real tables. Report a finding only if not."
 
 Tests:
-- Fixture: the real V04 retry item from this run's debug record → no errors.
-- Self-join via a plain alias (FROM t a JOIN t b ON a.Id = b.Id) → no errors.
-- Join between two different tables with no declared join → still an error.
-- Existing tests unchanged and passing.
+- Delete/adjust tests for the removed rules.
+- The saved real items (V08 sprint/release lookups with CTE, V16c with <=>,
+  V04 with CROSS JOIN of aggregate CTEs, V04 semi self-join) → no errors.
+- Unknown column on a real table → error. Bad source_row → error.
+  system.information_schema → error. Missing records_failed → error.
+  Non-SELECT statement → error.
 
-Rules: change only item_validation.py and tests. Run only STTM unit tests in
-legacy and structured mode; report counts. Don't start the server or run live
-generation. Don't commit or push.
+Rules: change only item_validation.py, the reviewer prompt/payload, the
+generator prompt line removal, and tests. Run only STTM unit tests in both
+modes; report counts. Don't start the server. Don't commit or push.
