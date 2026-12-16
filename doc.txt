@@ -1,41 +1,34 @@
-Change of approach: the validator checks facts, not SQL structure.
-The LLM may write SQL in any valid style (CTEs, subqueries, CROSS JOIN,
-semi joins, self-joins, <=>). Structure and meaning are the reviewer's job.
+Prompt hygiene + three fixes. Prompts must state general rules, never
+patterns for one failure. Failures are fixed via precise validator errors.
 
-In item_validation.py:
+1. Generator prompt (structured_generation_system_prompt):
+   - REMOVE the V02 "explode(array(...)) AS column_name ... parentheses" lines.
+   - Replace with one line: "Write the simplest valid Spark SQL for each check."
+   - Shorten the join lines to: "Lookup joins to other tables must cite a real
+     source_row; source-to-target joins on the business key need no citation."
+   - Keep the metadata and source_row lines. Keep the whole prompt general
+     and as short as possible; no check-specific SQL recipes.
 
-KEEP as blocking errors (each prefixed with item_id):
-- SQL parses with sqlglot (Spark dialect)
-- read-only (SELECT/WITH only; no INSERT/UPDATE/DELETE/MERGE/DROP/CREATE etc.)
-- no placeholders in identifiers/literals (existing sqlglot-tree check)
-- columns resolved to real base tables exist in the allowed names
-  (keep the scope/CTE resolution; names defined inside the query are allowed)
-- outer SELECT returns records_checked and records_failed
-- metadata relations bindable (no system.*)
-- every Join.source_row refers to a real STTM row
+2. Syntax errors: make the retry error precise.
+   When sqlglot fails to parse, the error sent to the repair call must include
+   the item_id, line/col, a ~60-char snippet around the error position with a
+   caret, and "Fix the syntax; keep the same logic." Test with the saved
+   epic_s2g_full95-v02 item.
 
-REMOVE entirely (no error, no warning):
-- "A declared STTM join is not used by the SQL query"
-- "SQL JOIN must compare mapped columns using a declared STTM join"
-- "SQL JOIN condition is not supported by a declared STTM join"
-- "SQL JOIN must use an explicit ON condition" / CROSS JOIN rejection
-- the self-join and business-key join exemptions (no longer needed)
-Remove the generator prompt rule banning CROSS JOIN that was just added.
+3. Repair output must be structured.
+   The repair call must use the same forced structured output (Pydantic schema
+   via with_structured_output / tool call) as the generator. Pydantic failure
+   on repair = run fails with a clear error. Confirm and show me the code path.
 
-Reviewer:
-- Reviewer payload includes each item's `joins` (with the cited STTM row text) and its SQL.
-- Add to the reviewer prompt: "Check that each SQL join is justified by a cited
-  STTM row or is a source-to-target join on the business key, and that the SQL
-  does not create row explosion between real tables. Report a finding only if not."
+4. Confirm, don't change:
+   - Which reviewer prompt does structured mode use? The review_system_prompt
+     shown ("Review the generated Markdown against the COMPLETE supplied
+     generator skill...") is the legacy open reviewer. Structured mode must use
+     the narrow closed-list reviewer on items (is anything false; item_id +
+     exact quote; no style or suggestions). Tell me which one is wired in.
+   - Were the join-structure checks removed from item_validation.py as asked
+     (declared-join-not-used, must-compare-declared-join, not-supported-by-
+     declared-join, explicit-ON/CROSS JOIN)? Show the diff.
 
-Tests:
-- Delete/adjust tests for the removed rules.
-- The saved real items (V08 sprint/release lookups with CTE, V16c with <=>,
-  V04 with CROSS JOIN of aggregate CTEs, V04 semi self-join) → no errors.
-- Unknown column on a real table → error. Bad source_row → error.
-  system.information_schema → error. Missing records_failed → error.
-  Non-SELECT statement → error.
-
-Rules: change only item_validation.py, the reviewer prompt/payload, the
-generator prompt line removal, and tests. Run only STTM unit tests in both
-modes; report counts. Don't start the server. Don't commit or push.
+Rules: run only STTM unit tests in both modes; report counts. Don't start the
+server or run live generation. Don't commit or push.
