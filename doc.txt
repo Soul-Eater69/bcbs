@@ -1,5 +1,15 @@
-Don't build new wiring yet. The STTM flow ran end to end from the local idp-delia-api tree (10 full95 runs via the API), so the wiring exists there. Find where SttmAdapter is created and registered, and where the message service parses CSVs into SttmRun, in the local idp-delia-api tree (including uncommitted files). Diff those files against the new worktree and list what was not copied. Copy only the missing STTM wiring, without changing it, and list every file. If the wiring truly doesn't exist there either, stop and show me the evidence (file paths + search results) before building anything.
+Go ahead and copy the missing STTM wiring from the local idp-delia-api tree into the structured worktree, exactly as listed: sttm_service.py, the STTM hook in message_creation_service.py, CSV handling in file_upload_service.py, Blob prefix support in blob.py, STTM settings/constants in config.py and config_constants.py, Blob storage injection in service_dependencies.py, routing in agents_registry.yaml, dispatcher.py, router.py, orchestrator.py, delia.py, the top-level capability allowance in prompt_config.yaml, and test_sttm_chat.py.
 
-Also, change the placeholder check for SQL: parse with sqlglot (Spark dialect) and check for placeholder patterns only in table names, column names and string literals from the parsed tree, not on the raw SQL text. Keep the regex check only for prose fields (rule, why, notes). Add tests: a <> b, a <=> b, a < b pass; FROM <TABLE>, WHERE {COL} = 1, a column named TODO fail.
+Rules:
 
-Don't commit anything. Report what you found before moving to the next stage.
+Merge by hand. Don't overwrite the structured adapter, prompts or settings already in the worktree. Where a file differs on both sides, show me the conflict instead of picking one.
+Copy the wiring as is. No refactors, no extra features.
+Don't copy any hard-coded token or credential. Secrets come from environment variables only.
+
+Then:
+
+Replace the raw-regex placeholder check on SQL with the sqlglot-tree check (identifiers + string literals only), keep the regex for prose fields, and add the tests I listed.
+Run the full test suite with STTM_GENERATION_MODE=legacy and with structured. Report both counts.
+Explain the drop from 136 to 133 tests: list any test that was deleted, renamed or skipped.
+
+Don't commit. Report the file list and test results before anything else.
