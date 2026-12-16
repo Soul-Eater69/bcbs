@@ -1,35 +1,30 @@
-Last run: epic_s2g_v16c_001 failed. First attempt was valid SQL but was
-rejected because records_failed used SUM(CASE ...) instead of COUNT. The repair
-then broke the syntax (missing ")") in a single 10,000+ character query that
-covered many columns.
+Last run: the repair fixed 7 item errors, then the post-repair matrix/coverage
+check failed the run because V05 and V14 were neither generated nor skipped.
+The coverage check is correct; it just runs too late, after the one retry.
 
-1. Remove the COUNT rule.
-   Only require that the outer SELECT returns columns aliased records_checked
-   and records_failed. Any expression is fine (COUNT, SUM(CASE ...), etc.).
-   Then list every other validator rule about HOW the SQL is written (style or
-   structure, not facts) and show me the list. Don't remove those yet.
+1. Move the coverage check (required_checks / matrix validation) into the same
+   stage as item validation, BEFORE the retry. Missing required checks go into
+   the same single repair call as item errors, phrased as:
+   "Missing required check: V05 for <table> (always required). Add it as a
+   check or add it to `skipped` with a specific reason."
+   "Missing required check: V14 for <column> (COALESCE in row <n>). Add it or skip it."
+   After the repair, run item validation + coverage again. Still failing → fail
+   the run (unchanged). No extra repair rounds.
 
-2. One item per check per column.
-   Generator prompt, replace any item-granularity guidance with:
-   "Return one item per check type per column (e.g. V09:is_backlog and
-   V15:is_backlog are separate items). Per-table checks (V01, V02, V03, V04,
-   V16a, V16b) are one item per table. Keep each SQL short."
-   Validator: an item for a per-column check (V06-V15, V16c) with more than one
-   column in `columns` → error "<item_id>: one column per item; split this
-   check." Composite keys are the only exception (V04/V12 may list all key
-   columns).
+2. A required check counts as covered if it appears as a check item OR in
+   `skipped` with a non-empty reason, per table/column as appropriate
+   (per-table checks per table, per-column checks per column).
 
-3. Syntax error message.
-   Confirm the parse-error message sent to the repair call includes item_id,
-   line/col, a ~60-char snippet around the error with a caret, and "Fix the
-   syntax; keep the same logic." This run's error showed no snippet. If missing,
-   implement it.
+3. List every other code check that currently runs AFTER the retry (e.g.
+   render bind checks, validate_markdown rules). For each, say whether it can
+   fail on generator content. Any that can should move before the retry too.
+   Show me the list before moving anything except the coverage check.
 
 Tests:
-- SUM(CASE ...) AS records_failed passes; missing records_failed alias fails.
-- V16c item with 3 columns fails with the split message; V16c with 1 column passes.
-- V04 with a composite key (2 columns) passes.
-- The saved v16c repair item produces an error containing the snippet and caret.
+- Generator output missing V05 → the repair request contains the missing-check
+  message; if repair adds it, the run passes; if not, the run fails.
+- V14 required by a COALESCE row and returned in `skipped` with a reason → passes.
+- Item errors and missing checks in the same output → one repair call covers both.
 
 Run only STTM unit tests in both modes; report counts. Don't start the server
 or run live generation. Don't commit or push.
