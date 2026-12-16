@@ -1,34 +1,35 @@
-Prompt hygiene + three fixes. Prompts must state general rules, never
-patterns for one failure. Failures are fixed via precise validator errors.
+Last run: epic_s2g_v16c_001 failed. First attempt was valid SQL but was
+rejected because records_failed used SUM(CASE ...) instead of COUNT. The repair
+then broke the syntax (missing ")") in a single 10,000+ character query that
+covered many columns.
 
-1. Generator prompt (structured_generation_system_prompt):
-   - REMOVE the V02 "explode(array(...)) AS column_name ... parentheses" lines.
-   - Replace with one line: "Write the simplest valid Spark SQL for each check."
-   - Shorten the join lines to: "Lookup joins to other tables must cite a real
-     source_row; source-to-target joins on the business key need no citation."
-   - Keep the metadata and source_row lines. Keep the whole prompt general
-     and as short as possible; no check-specific SQL recipes.
+1. Remove the COUNT rule.
+   Only require that the outer SELECT returns columns aliased records_checked
+   and records_failed. Any expression is fine (COUNT, SUM(CASE ...), etc.).
+   Then list every other validator rule about HOW the SQL is written (style or
+   structure, not facts) and show me the list. Don't remove those yet.
 
-2. Syntax errors: make the retry error precise.
-   When sqlglot fails to parse, the error sent to the repair call must include
-   the item_id, line/col, a ~60-char snippet around the error position with a
-   caret, and "Fix the syntax; keep the same logic." Test with the saved
-   epic_s2g_full95-v02 item.
+2. One item per check per column.
+   Generator prompt, replace any item-granularity guidance with:
+   "Return one item per check type per column (e.g. V09:is_backlog and
+   V15:is_backlog are separate items). Per-table checks (V01, V02, V03, V04,
+   V16a, V16b) are one item per table. Keep each SQL short."
+   Validator: an item for a per-column check (V06-V15, V16c) with more than one
+   column in `columns` → error "<item_id>: one column per item; split this
+   check." Composite keys are the only exception (V04/V12 may list all key
+   columns).
 
-3. Repair output must be structured.
-   The repair call must use the same forced structured output (Pydantic schema
-   via with_structured_output / tool call) as the generator. Pydantic failure
-   on repair = run fails with a clear error. Confirm and show me the code path.
+3. Syntax error message.
+   Confirm the parse-error message sent to the repair call includes item_id,
+   line/col, a ~60-char snippet around the error with a caret, and "Fix the
+   syntax; keep the same logic." This run's error showed no snippet. If missing,
+   implement it.
 
-4. Confirm, don't change:
-   - Which reviewer prompt does structured mode use? The review_system_prompt
-     shown ("Review the generated Markdown against the COMPLETE supplied
-     generator skill...") is the legacy open reviewer. Structured mode must use
-     the narrow closed-list reviewer on items (is anything false; item_id +
-     exact quote; no style or suggestions). Tell me which one is wired in.
-   - Were the join-structure checks removed from item_validation.py as asked
-     (declared-join-not-used, must-compare-declared-join, not-supported-by-
-     declared-join, explicit-ON/CROSS JOIN)? Show the diff.
+Tests:
+- SUM(CASE ...) AS records_failed passes; missing records_failed alias fails.
+- V16c item with 3 columns fails with the split message; V16c with 1 column passes.
+- V04 with a composite key (2 columns) passes.
+- The saved v16c repair item produces an error containing the snippet and caret.
 
-Rules: run only STTM unit tests in both modes; report counts. Don't start the
-server or run live generation. Don't commit or push.
+Run only STTM unit tests in both modes; report counts. Don't start the server
+or run live generation. Don't commit or push.
