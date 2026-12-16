@@ -1,8 +1,49 @@
-Good: validation passed after repair. Fix the rendering failure as follows:
+Context: the last structured run failed at the per-item validator with 6 join
+errors on 3 items. The retry JSON shows the generator was correct:
+  - epic-s2g-v08-sprint-lookup: declares epic_gold.sprintsLatest → sprint_gold.sprintId
+    (source_row 38); SQL joins t.sprintsLatest = s.sprintId where t is the CTE
+    target_rows (SELECT ... FROM gen_dev.idp_master_gold.idp_jira_epic_gold).
+  - epic-s2g-v08-release-lookup: declares fixVersionsLatest → versionId
+    (source_row 42); same CTE pattern.
+  - epic-s2g-v16c-direct-value-drift: declares the Id key join (row 1);
+    SQL uses ON s.Id <=> t.Id.
+The validator can't trace CTE aliases and doesn't treat <=> as equality.
 
-Move the check earlier. Add the metadata relation rule to the item validator (same logic as the renderer's bind check), so system.information_schema... or any unbindable relation is caught during validation and gets the one retry. The error must say what to use instead, e.g. V01:...: use <catalog>.information_schema.tables or information_schema.tables, not system.information_schema.
-Tell the generator. Add one line to the generator prompt: metadata checks must use <catalog>.information_schema.* for the configured catalog or information_schema.*, never system.*.
-Error message. Map invalid_item (and render bind errors) to a user message like "A generated check used an unsupported table reference" with the item_id, not "metadata could not be accessed". Check the other STTM error codes map to accurate messages too.
-Tests: system.information_schema.tables fails validation with that message; gen_dev.information_schema.tables and information_schema.tables pass.
+Task: fix the join check in item_validation.py.
 
-Keep the renderer check as a safety net. Run only the unit tests (STTM tests in both modes) and report the counts. Do not start the server or run any live generation; I'll do the runs myself. Don't commit.
+1. Equality: accept exp.NullSafeEQ (<=>) the same as exp.EQ (=).
+
+2. Resolve columns: for every column in a JOIN condition, resolve it back
+   to its base table column through CTEs, subqueries and table aliases using
+   sqlglot (qualify + optimizer.scope, or sqlglot.lineage). Compare resolved
+   columns to the declared joins by table name + column name, case-insensitive.
+   Catalog/schema prefixes may differ only if the table name matches exactly.
+
+3. Three outcomes per declared join / SQL join:
+   - resolved and matches a declared join      → OK
+   - resolved and does NOT match any declared  → ERROR (blocks, gets retry)
+   - cannot be resolved (UNION, complex nesting, anything unsupported)
+                                                → WARNING, not an error
+   Warnings must start with the item_id, e.g.
+   "V08:sprint-lookup: could not verify join through SQL structure; reviewer should check".
+   Pass warnings to the reviewer with the item (add to the reviewer payload;
+   add one line to the reviewer prompt: "For items with join warnings, check
+   whether the SQL joins on the declared columns. Report a finding only if not.").
+   Warnings must never trigger the retry or fail the run on their own.
+
+4. Tests (tests/test_sttm_structured.py):
+   - Fixtures from the real run: the 3 retry items from the debug record
+     (sprint lookup with CTE, release lookup with CTE, V16c with <=>).
+     All 3 must produce no errors.
+   - Negative: CTE-based join on a column that is NOT declared → error.
+   - Negative: declared join not used at all (SQL joins something else) → error.
+   - Unresolvable shape (e.g. join column coming from a UNION) → warning only,
+     run continues, warning reaches the reviewer payload.
+   - Existing tests unchanged and passing.
+
+Rules:
+- Change only item_validation.py, the reviewer payload/prompt line, and tests.
+- No refactors, no other behaviour changes.
+- Run only the STTM unit tests in legacy and structured mode; report counts.
+- Do not start the server or run any live generation. I'll do the runs.
+- Do not commit or push.
