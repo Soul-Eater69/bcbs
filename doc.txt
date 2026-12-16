@@ -1,9 +1,8 @@
-Good. Next, make these changes, then rerun the same STTM:
+Good: validation passed after repair. Fix the rendering failure as follows:
 
-Debug output. Save the full generator output (all items JSON) for both the first attempt and the retry, plus the validator errors per item, in the run record. Never save tokens or credentials.
-Join source (Fix B). Change Join.source to source_row: int. Define it as the row number shown to the LLM in the payload, and make the payload show it explicitly (e.g. "row": 1 on each mapping row) so there's no header/line off-by-one. Update the prompt to say "cite source_row as the row number from the payload".
-Key joins. A join between source and target on the business key is valid when its columns match MappingContext.business_keys (or a row marked as a key). Don't require a separate lookup row for it. Lookup joins to other tables still need a real STTM row.
-Fix A (scope-based alias handling) and Fix C (item_id at the start of every error) as described before.
-Hold Fix D. Rerun the same STTM, and only if join errors remain, show me the item JSON for them.
+Move the check earlier. Add the metadata relation rule to the item validator (same logic as the renderer's bind check), so system.information_schema... or any unbindable relation is caught during validation and gets the one retry. The error must say what to use instead, e.g. V01:...: use <catalog>.information_schema.tables or information_schema.tables, not system.information_schema.
+Tell the generator. Add one line to the generator prompt: metadata checks must use <catalog>.information_schema.* for the configured catalog or information_schema.*, never system.*.
+Error message. Map invalid_item (and render bind errors) to a user message like "A generated check used an unsupported table reference" with the item_id, not "metadata could not be accessed". Check the other STTM error codes map to accurate messages too.
+Tests: system.information_schema.tables fails validation with that message; gen_dev.information_schema.tables and information_schema.tables pass.
 
-Add tests for 2 and 3. Run the STTM tests in both modes. Don't commit.
+Keep the renderer check as a safety net. Run only the unit tests (STTM tests in both modes) and report the counts. Do not start the server or run any live generation; I'll do the runs myself. Don't commit.
