@@ -1,15 +1,5 @@
-Go ahead and copy the missing STTM wiring from the local idp-delia-api tree into the structured worktree, exactly as listed: sttm_service.py, the STTM hook in message_creation_service.py, CSV handling in file_upload_service.py, Blob prefix support in blob.py, STTM settings/constants in config.py and config_constants.py, Blob storage injection in service_dependencies.py, routing in agents_registry.yaml, dispatcher.py, router.py, orchestrator.py, delia.py, the top-level capability allowance in prompt_config.yaml, and test_sttm_chat.py.
-
-Rules:
-
-Merge by hand. Don't overwrite the structured adapter, prompts or settings already in the worktree. Where a file differs on both sides, show me the conflict instead of picking one.
-Copy the wiring as is. No refactors, no extra features.
-Don't copy any hard-coded token or credential. Secrets come from environment variables only.
-
-Then:
-
-Replace the raw-regex placeholder check on SQL with the sqlglot-tree check (identifiers + string literals only), keep the regex for prose fields, and add the tests I listed.
-Run the full test suite with STTM_GENERATION_MODE=legacy and with structured. Report both counts.
-Explain the drop from 136 to 133 tests: list any test that was deleted, renamed or skipped.
-
-Don't commit. Report the file list and test results before anything else.
+Conflict: use option (a). Add scope and load_mode to the sttm_context fixture. Don't use exclude_none.
+The autouse fixture unsets STTM_GENERATION_MODE, so "both modes" in the shell may have run legacy twice. Show me which tests run in structured mode and how they set it (monkeypatch/param). If none do it explicitly, add a parametrized fixture so the STTM tests run once per mode, and rerun. Report counts per mode.
+Baseline: create a clean worktree from origin/develop (no changes), run the same full suite command there, and diff the failed-test lists against this worktree. Report only tests that fail here but not on develop.
+Confirm include_finish_reason in platform_chat_model.py defaults to off and no other caller's behaviour changes. Show the diff.
+Answer the earlier question: which 3 tests went missing between the 136 and 133 counts?
