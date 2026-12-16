@@ -1,5 +1,47 @@
-Conflict: use option (a). Add scope and load_mode to the sttm_context fixture. Don't use exclude_none.
-The autouse fixture unsets STTM_GENERATION_MODE, so "both modes" in the shell may have run legacy twice. Show me which tests run in structured mode and how they set it (monkeypatch/param). If none do it explicitly, add a parametrized fixture so the STTM tests run once per mode, and rerun. Report counts per mode.
-Baseline: create a clean worktree from origin/develop (no changes), run the same full suite command there, and diff the failed-test lists against this worktree. Report only tests that fail here but not on develop.
-Confirm include_finish_reason in platform_chat_model.py defaults to off and no other caller's behaviour changes. Show the diff.
-Answer the earlier question: which 3 tests went missing between the 136 and 133 counts?
+Context: first live run with STTM_GENERATION_MODE=structured failed at the
+per-item validator (after the one retry) with:
+  - Generated code referenced an unknown name: expected_type
+  - The join source did not identify a real STTM row
+  - The SQL did not compare mapped columns using a declared STTM join
+  - A declared STTM join was not used by the SQL query
+
+Step 1: Evidence first (no code changes yet)
+Open the debug output in STTM_DEBUG_DIR for that run. For each error, show me:
+  - the item_id, the failing item JSON (first attempt and retry), and the exact
+    validator error.
+  - your verdict: validator too strict (false alarm) OR the LLM really got it wrong.
+Stop and show me this before changing anything.
+
+Step 2: Fixes (after I confirm)
+
+Fix A: names defined inside the query must be allowed.
+  In item_validation.py, stop checking every exp.Column against the allowed list.
+  Use sqlglot.optimizer.scope.traverse_scope and only check columns whose source
+  is a real exp.Table. Skip columns that come from VALUES ... AS t(a, b),
+  subqueries, CTEs, or SELECT aliases.
+  Tests:
+    - VALUES (...) AS e(column_name, expected_type) then e.expected_type → passes
+    - CTE column used later → passes
+    - epic.sprint_name (typo; real column is sprintName) → fails
+    - unqualified unknown column on a single real table → fails
+
+Fix B: join source must be a row number, not free text.
+  Change Join.source: str to source_row: int in the Pydantic model. Validator
+  checks the number exists in the parsed STTM rows. Update the generator prompt
+  and JSON schema to match.
+  Tests: valid row number passes; non-existent row fails; Pydantic rejects text.
+
+Fix C: every validator error must start with the item_id.
+  e.g. "V09:is_backlog: declared join not used in SQL". Same for the error
+  shown to the user and in the debug output.
+
+Fix D: the two join errors. Only if Step 1 shows the validator is wrong.
+  If the LLM declared a join and used it with different alias/qualification
+  (e.g. e.sprintsLatest vs gold.epic.sprintsLatest), resolve aliases with
+  sqlglot before comparing. If the LLM really used a different join,
+  leave the validator as is.
+
+Rules:
+  - No other changes. No refactors.
+  - Run the STTM tests in both modes and report counts.
+  - Don't commit or push.
