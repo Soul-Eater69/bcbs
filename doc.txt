@@ -1,47 +1,9 @@
-Context: first live run with STTM_GENERATION_MODE=structured failed at the
-per-item validator (after the one retry) with:
-  - Generated code referenced an unknown name: expected_type
-  - The join source did not identify a real STTM row
-  - The SQL did not compare mapped columns using a declared STTM join
-  - A declared STTM join was not used by the SQL query
+Good. Next, make these changes, then rerun the same STTM:
 
-Step 1: Evidence first (no code changes yet)
-Open the debug output in STTM_DEBUG_DIR for that run. For each error, show me:
-  - the item_id, the failing item JSON (first attempt and retry), and the exact
-    validator error.
-  - your verdict: validator too strict (false alarm) OR the LLM really got it wrong.
-Stop and show me this before changing anything.
+Debug output. Save the full generator output (all items JSON) for both the first attempt and the retry, plus the validator errors per item, in the run record. Never save tokens or credentials.
+Join source (Fix B). Change Join.source to source_row: int. Define it as the row number shown to the LLM in the payload, and make the payload show it explicitly (e.g. "row": 1 on each mapping row) so there's no header/line off-by-one. Update the prompt to say "cite source_row as the row number from the payload".
+Key joins. A join between source and target on the business key is valid when its columns match MappingContext.business_keys (or a row marked as a key). Don't require a separate lookup row for it. Lookup joins to other tables still need a real STTM row.
+Fix A (scope-based alias handling) and Fix C (item_id at the start of every error) as described before.
+Hold Fix D. Rerun the same STTM, and only if join errors remain, show me the item JSON for them.
 
-Step 2: Fixes (after I confirm)
-
-Fix A: names defined inside the query must be allowed.
-  In item_validation.py, stop checking every exp.Column against the allowed list.
-  Use sqlglot.optimizer.scope.traverse_scope and only check columns whose source
-  is a real exp.Table. Skip columns that come from VALUES ... AS t(a, b),
-  subqueries, CTEs, or SELECT aliases.
-  Tests:
-    - VALUES (...) AS e(column_name, expected_type) then e.expected_type → passes
-    - CTE column used later → passes
-    - epic.sprint_name (typo; real column is sprintName) → fails
-    - unqualified unknown column on a single real table → fails
-
-Fix B: join source must be a row number, not free text.
-  Change Join.source: str to source_row: int in the Pydantic model. Validator
-  checks the number exists in the parsed STTM rows. Update the generator prompt
-  and JSON schema to match.
-  Tests: valid row number passes; non-existent row fails; Pydantic rejects text.
-
-Fix C: every validator error must start with the item_id.
-  e.g. "V09:is_backlog: declared join not used in SQL". Same for the error
-  shown to the user and in the debug output.
-
-Fix D: the two join errors. Only if Step 1 shows the validator is wrong.
-  If the LLM declared a join and used it with different alias/qualification
-  (e.g. e.sprintsLatest vs gold.epic.sprintsLatest), resolve aliases with
-  sqlglot before comparing. If the LLM really used a different join,
-  leave the validator as is.
-
-Rules:
-  - No other changes. No refactors.
-  - Run the STTM tests in both modes and report counts.
-  - Don't commit or push.
+Add tests for 2 and 3. Run the STTM tests in both modes. Don't commit.
