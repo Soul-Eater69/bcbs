@@ -1,9 +1,21 @@
-Neither as written. Do this:
+Context: STTM skill generator. The supervisor agent (STTM agent) calls inspect, then generate_items. Inside generate_items there is a generator -> code validators -> LLM reviewer loop, and the file is published only if review passes. Today, when review fails, the raw reviewer findings go straight to the user (example: V09 sprintName join missing, V16c relationship unresolved, etc.).
 
-Before the repair, do a trial render of the first GeneratorOutput and run ALL gates: item validation, coverage, render/bind, and validate_markdown (placeholders, SQL/write/name checks, default-catalog leakage).
-Attribute every error to an item_id, a field path (skipped[i], assumptions[i], questions[i]), or a missing check (check_id + table/column). For Markdown errors, map the offending text back to the item or field that produced it.
-Errors that can't be attributed to generated content (sections/headings, templates, Section 10, renderer Python) are renderer defects: fail immediately with an internal error code, don't send them to the model.
-The single repair gets the full GeneratorOutput as read-only context plus the error list, and returns only corrected items, corrected field entries, and added or skipped missing checks, preserving IDs. Code merges them; untouched content is never replaced.
-After the repair, rerun all gates once. Any remaining error fails the run.
+Goal: change how review failures are handled. Do not merge the reviewer into the supervisor, and do not move generation into the supervisor.
 
-Keep the reviewer path as is. Tests: one error of each kind (item, field, missing check, Markdown placeholder in assumptions) fixed in one repair call; a renderer defect fails without a repair call; a repair that tries to change an unflagged item is ignored. Run only STTM unit tests in both modes. Don't start the server or run live generation. Don't commit.
+1. Reviewer output: make the LLM reviewer return structured findings, each with:
+   - id (e.g. V09), message
+   - kind: "fixable" (the generator can fix it with the info it already has) or "needs_input" (needs information missing from the STTM/spec, e.g. a join key, cardinality, or which columns to include)
+   - severity: "error" (blocks publish) or "warning" (publish with a note)
+   - for needs_input only: a short plain-language question for the end user, e.g. "Should sprintName join to idp_sprint_gold on sprintId?"
+
+2. Loop logic inside generate_items:
+   - If there are any needs_input errors: stop right away, don't retry, don't publish, and return {status: "needs_input", questions: [...]}.
+   - Else if there are fixable errors: send only those back to the generator and retry, up to MAX_RETRIES.
+   - If it passes (warnings only or nothing): publish, and return {status: "published", artifact, warnings}.
+   - If it hits the retry limit: return {status: "failed", summary} with a short plain-language reason, not the raw findings.
+
+3. Spec: add a field for user-supplied answers (e.g. joins / relationship_overrides) that the generator prompt treats as settled facts. The generator's standing rule: use these over anything inferred.
+
+4. Supervisor: on "needs_input", ask the user the questions (one message, numbered), put the answers into the spec, and call generate_items again. On "failed", tell the user the summary. Never show raw reviewer findings to the user.
+
+Before you change anything, find where the reviewer is called, where its findings get passed to the responder, and where the spec is built, and list those files back to me. Keep the generator and reviewer prompts otherwise unchanged.
