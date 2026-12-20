@@ -1,44 +1,64 @@
-Investigation only. No code changes, no commits, don't start the server,
-don't run live generation.
+Fix STTM token usage. Each LLM call gets only what it needs. Behaviour must not
+change otherwise. No live generation, no server, no commits.
 
-Problem: in structured STTM mode, the first message works, but by the 2nd or 3rd
-message in the same conversation we run out of input tokens. I need to know
-exactly what goes into each LLM call and why it grows.
+1. User instructions instead of raw history.
+   - Add `user_instructions` to MappingContext: a short structured list the
+     deep agent fills from the conversation, e.g.
+     [{"type": "exclude_check", "check_id": "V01", "reason": "user asked to skip null checks"},
+      {"type": "scope", "columns": ["epic.is_backlog"]},
+      {"type": "note", "text": "..."}].
+     Deep agent prompt: record only what the user actually asked for; ask a
+     clarifying question if unclear; update the list on later turns (e.g. "add
+     null checks back" removes the exclusion).
+   - Remove `conversation_history` from payload B for every call inside
+     generate_items. History stays with the deep agent only.
+   - Coverage check: a check excluded in user_instructions counts as covered.
+   - Reviewer: do not report a check as missing if user_instructions exclude it.
 
-1. Trace the conversation path, with file and function names:
-   - How chat history reaches the STTM deep agent (supervisor → STTM subagent).
-     Is the full history passed? Is anything trimmed or summarised (SkillTrim,
-     BudgetEnforcer, any history limit)?
-   - How history reaches generate_items: which argument or state carries it, and
-     in what form (raw messages, a summary, the latest query only)?
-   - What exactly goes into each LLM call inside generate_items: generator,
-     generator repair, reviewer, reviewer repair, re-check. For each, list every
-     payload field (system prompt, mapping rows, mapping_context, history,
-     current query, previous artifact, catalogs, items, errors…).
+2. Previous artifact as items, not Markdown.
+   - When saving an artifact, also store its GeneratorOutput JSON (items,
+     skipped, assumptions, questions) alongside it.
+   - On a revision, the generator gets `previous_items` (that JSON), not the
+     Markdown `content`. If no stored JSON exists (old artifacts), send nothing
+     and note it in assumptions.
+   - The reviewer, repair and re-check calls never get the previous artifact.
+   - Run metadata: pass only the latest artifact reference, not all prior ones.
 
-2. Find what grows between turns:
-   - Are earlier tool results (inspect_file rows, generate_items output, full
-     items JSON, rendered Markdown) kept in the deep agent's message history
-     and replayed on later turns?
-   - Is the previous artifact sent as full Markdown, as items, or both? Is it
-     sent more than once in the same call (e.g. inside history AND as
-     previous_artifact)?
-   - Are the parsed STTM rows sent more than once per call?
-   - Is the generator skill or prompt included more than once?
+3. Reviewer input.
+   - Send items JSON only. Remove `rendered_check_sections` from reviewer,
+     re-check and citation-correction payloads. Findings quote from the item
+     fields (sql, rule, why) instead.
+   - Reviewer system message: review prompt + the V-check definitions it needs
+     (when each applies, valid skip reasons) + schema. NOT the complete
+     generator skill.
 
-3. Measure. Using saved run records in STTM_DEBUG_DIR (or by building the
-   payloads offline from a saved conversation, with no LLM calls), report a table:
+4. Repairs and re-check send only what's flagged.
+   - Validation repair: flagged items + their errors + missing checks, the STTM
+     rows those items reference (by source_row/column), mapping_context and
+     user_instructions. Replace `full_generator_output_read_only` with the list
+     of existing item_ids only, so the model knows what exists without the content.
+   - Reviewer repair: flagged items + findings + related rows + user_instructions.
+   - Re-check: only the items that had findings + the original findings.
 
-   | Turn | LLM call | system prompt | rows | mapping_context | history | prev artifact | items/errors | other | total |
+5. Rows: compact serialization.
+   - Send STTM rows as a header list + array of value arrays (not repeated keys
+     per row). Drop source-line bounds unless a check needs them (keep the row number).
+     Report tokens before/after for the 50-row CSV.
 
-   Count tokens with the same tokenizer the budget check uses. Show turns 1, 2
-   and 3 if the data exists. If the run records don't hold enough to measure,
-   say exactly what's missing. Don't add logging yet; propose what you'd add.
+6. Measurement (so we can see this next time).
+   - In each run record, per LLM call: stage name, token count per payload
+     component (system, rows, mapping_context, user_instructions,
+     previous_items, items, errors/findings, other) and total, plus
+     conversation_id, message_id, run_id and the prompt version hash.
+     Counts only, never payload content.
 
-4. Report:
-   - Which components grow per turn, and by how much.
-   - Any duplication (same content sent twice in one call).
-   - Where the limit is hit (which call, which turn).
-   - Quote the code lines responsible.
+Tests:
+- Payload builders: assert each call's payload contains only the listed fields
+  (e.g. reviewer has no rendered sections, no history, no previous artifact).
+- user_instructions exclusion: V01 excluded → generator may skip it, coverage
+  passes, reviewer payload includes the exclusion.
+- Revision with stored previous items vs old artifact without them.
+- Offline token report: build every payload for the saved 50-row CSV and print
+  a per-call component table, before and after. Include it in your reply.
 
-Don't suggest fixes yet. Just the facts and the numbers.
+Run only STTM unit tests in both modes; report counts.
