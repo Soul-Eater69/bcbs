@@ -1,21 +1,44 @@
-Context: STTM skill generator. The supervisor agent (STTM agent) calls inspect, then generate_items. Inside generate_items there is a generator -> code validators -> LLM reviewer loop, and the file is published only if review passes. Today, when review fails, the raw reviewer findings go straight to the user (example: V09 sprintName join missing, V16c relationship unresolved, etc.).
+Investigation only. No code changes, no commits, don't start the server,
+don't run live generation.
 
-Goal: change how review failures are handled. Do not merge the reviewer into the supervisor, and do not move generation into the supervisor.
+Problem: in structured STTM mode, the first message works, but by the 2nd or 3rd
+message in the same conversation we run out of input tokens. I need to know
+exactly what goes into each LLM call and why it grows.
 
-1. Reviewer output: make the LLM reviewer return structured findings, each with:
-   - id (e.g. V09), message
-   - kind: "fixable" (the generator can fix it with the info it already has) or "needs_input" (needs information missing from the STTM/spec, e.g. a join key, cardinality, or which columns to include)
-   - severity: "error" (blocks publish) or "warning" (publish with a note)
-   - for needs_input only: a short plain-language question for the end user, e.g. "Should sprintName join to idp_sprint_gold on sprintId?"
+1. Trace the conversation path, with file and function names:
+   - How chat history reaches the STTM deep agent (supervisor → STTM subagent).
+     Is the full history passed? Is anything trimmed or summarised (SkillTrim,
+     BudgetEnforcer, any history limit)?
+   - How history reaches generate_items: which argument or state carries it, and
+     in what form (raw messages, a summary, the latest query only)?
+   - What exactly goes into each LLM call inside generate_items: generator,
+     generator repair, reviewer, reviewer repair, re-check. For each, list every
+     payload field (system prompt, mapping rows, mapping_context, history,
+     current query, previous artifact, catalogs, items, errors…).
 
-2. Loop logic inside generate_items:
-   - If there are any needs_input errors: stop right away, don't retry, don't publish, and return {status: "needs_input", questions: [...]}.
-   - Else if there are fixable errors: send only those back to the generator and retry, up to MAX_RETRIES.
-   - If it passes (warnings only or nothing): publish, and return {status: "published", artifact, warnings}.
-   - If it hits the retry limit: return {status: "failed", summary} with a short plain-language reason, not the raw findings.
+2. Find what grows between turns:
+   - Are earlier tool results (inspect_file rows, generate_items output, full
+     items JSON, rendered Markdown) kept in the deep agent's message history
+     and replayed on later turns?
+   - Is the previous artifact sent as full Markdown, as items, or both? Is it
+     sent more than once in the same call (e.g. inside history AND as
+     previous_artifact)?
+   - Are the parsed STTM rows sent more than once per call?
+   - Is the generator skill or prompt included more than once?
 
-3. Spec: add a field for user-supplied answers (e.g. joins / relationship_overrides) that the generator prompt treats as settled facts. The generator's standing rule: use these over anything inferred.
+3. Measure. Using saved run records in STTM_DEBUG_DIR (or by building the
+   payloads offline from a saved conversation, with no LLM calls), report a table:
 
-4. Supervisor: on "needs_input", ask the user the questions (one message, numbered), put the answers into the spec, and call generate_items again. On "failed", tell the user the summary. Never show raw reviewer findings to the user.
+   | Turn | LLM call | system prompt | rows | mapping_context | history | prev artifact | items/errors | other | total |
 
-Before you change anything, find where the reviewer is called, where its findings get passed to the responder, and where the spec is built, and list those files back to me. Keep the generator and reviewer prompts otherwise unchanged.
+   Count tokens with the same tokenizer the budget check uses. Show turns 1, 2
+   and 3 if the data exists. If the run records don't hold enough to measure,
+   say exactly what's missing. Don't add logging yet; propose what you'd add.
+
+4. Report:
+   - Which components grow per turn, and by how much.
+   - Any duplication (same content sent twice in one call).
+   - Where the limit is hit (which call, which turn).
+   - Quote the code lines responsible.
+
+Don't suggest fixes yet. Just the facts and the numbers.
