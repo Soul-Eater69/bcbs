@@ -1,39 +1,37 @@
-Remove legacy mode completely. Structured generation is the only mode.
-No live generation, no server, no commits.
+Fix: the STTM agent should not supply values the code can read from the CSV.
+Last run failed in validate_context with "context_conflict: Target schema
+conflicts with the uploaded mapping" because the agent wrote a schema that
+didn't exactly match the CSV.
 
-1. Remove the mode switch:
-   - Delete STTM_GENERATION_MODE and every branch on it. Structured is the only path.
-   - Delete the legacy generation path (full-Markdown generation, legacy review,
-     legacy repair) from agent.py and anywhere else.
-   - Remove the conftest fixture that unsets the mode and all mode parametrization.
+Rule: if code can read it from the parsed STTM, code fills it in. The agent only
+supplies what code can't know.
 
-2. Validation: keep only what structured mode uses.
-   - Delete Markdown/blueprint validation: markdown_blocks, _sections,
-     ensure_non_executable_mapping_notes, _validate_results and helpers,
-     _python_name_findings, _python_cast_findings, _model_tables,
-     _validate_data_model_columns, _validate_data_model_types, _validate_sql,
-     validate_markdown, and anything else only those use.
-   - Keep (in one module): RESULT_FIELDS, build_allowed_names,
-     _transformation_names, RequiredCheck, required_check_requirements,
-     missing_required_checks (the ONLY coverage function), normalize_data_type,
-     _sql_cast_findings (warning), and ONE shared row-value lookup by header aliases.
-   - Don't run any validation on the rendered Markdown. Check LLM-provided text
-     fields (assumptions, questions, skipped reasons, rule, why) for placeholders
-     during item validation instead.
-   - Add renderer unit tests asserting the rendered file has the required
-     sections, title, matrix and catalog lines for a few fixtures.
+1. Code fills from the parsed STTM (agent no longer supplies these):
+   - target_table, target_schema, source_schemas (from the source/target
+     table columns; strip catalog; normalise case for comparison).
+   - layer: derive from schema names (bronze/silver/gold markers). Only if it
+     can't be derived, the agent must supply it (asking the user if unclear).
+     If the agent supplies a layer that contradicts the derived one, fail with
+     both values in the message.
+   - business_keys: from key-marked columns in the CSV (e.g. ROLLUP_KEY=Y or the
+     existing key header) if present. Otherwise the agent supplies them, and code
+     checks they exist in the mapping.
 
-3. Tests: delete legacy-only tests and the 9 skipped ones. Make sure the
-   structured tests still cover: item validation, coverage (incl. column-scoped
-   user exclusions), repair, review + warnings, failure → no artifact saved,
-   payload contents, user_instructions, revisions with previous items.
+2. Agent supplies only:
+   - project_name (if not derivable), layer (only if not derivable),
+     business_keys (only if the CSV doesn't mark them), user_instructions, scope.
+   - Update the generate_items tool schema and the STTM agent prompt: remove the
+     fields code now fills; keep the prompt short; tell the agent to ask a
+     clarifying question when layer or keys can't be determined.
+   - If the agent still passes a code-filled field, ignore its value (log at debug).
 
-4. Prompts/config/docs: remove legacy-only prompt sections and settings.
-   SKILL.md stays for now; the structured generator still uses it (we'll trim it later).
-   Update STTM docs to describe only structured mode.
+3. Error messages: every context_conflict must show both values, e.g.
+   "layer: agent 'silver_to_gold' vs mapping 'bronze_to_silver'".
 
-5. Find dead code: after the removal, list and delete any function, constant,
-   setting or import no longer used anywhere.
-
-Report `git diff --stat`, line counts per STTM file before/after, and test
-counts. Don't change structured-mode behaviour otherwise.
+4. Tests:
+   - agent omits schemas/table → filled from the CSV, run continues
+   - agent passes wrong-case or wrong schemas → ignored, run continues
+   - layer derivable → used; agent contradicts it → error with both values
+   - layer not derivable and agent omits it → clear error asking for the layer
+   - keys marked in CSV → used; not marked and agent omits them → clear error
+   - agent-supplied keys not in the mapping → error naming the column
