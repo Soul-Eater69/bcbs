@@ -1,37 +1,71 @@
-Fix: the STTM agent should not supply values the code can read from the CSV.
-Last run failed in validate_context with "context_conflict: Target schema
-conflicts with the uploaded mapping" because the agent wrote a schema that
-didn't exactly match the CSV.
 
-Rule: if code can read it from the parsed STTM, code fills it in. The agent only
-supplies what code can't know.
+**Copilot prompt** (investigate first, then build in stages):
 
-1. Code fills from the parsed STTM (agent no longer supplies these):
-   - target_table, target_schema, source_schemas (from the source/target
-     table columns; strip catalog; normalise case for comparison).
-   - layer: derive from schema names (bronze/silver/gold markers). Only if it
-     can't be derived, the agent must supply it (asking the user if unclear).
-     If the agent supplies a layer that contradicts the derived one, fail with
-     both values in the message.
-   - business_keys: from key-marked columns in the CSV (e.g. ROLLUP_KEY=Y or the
-     existing key header) if present. Otherwise the agent supplies them, and code
-     checks they exist in the mapping.
+```markdown
+New design: the STTM agent becomes the generator. Build it in a NEW worktree
+from the current sttm-structured-phase1 state (copy current changes; don't touch
+the existing worktree). No server, no live generation, no commits.
 
-2. Agent supplies only:
-   - project_name (if not derivable), layer (only if not derivable),
-     business_keys (only if the CSV doesn't mark them), user_instructions, scope.
-   - Update the generate_items tool schema and the STTM agent prompt: remove the
-     fields code now fills; keep the prompt short; tell the agent to ask a
-     clarifying question when layer or keys can't be determined.
-   - If the agent still passes a code-filled field, ignore its value (log at debug).
+Stage 0 — investigation (report before building):
+- Current STTM agent limits: max_agent_model_calls (6), max_tool_calls (8),
+  agent_output_tokens (2k), input budget (64k). Where are they set? Which
+  middleware enforces them (BudgetEnforcer, Validation gates, SkillTrim)?
+- Does the Deep Agents setup allow a writable state/filesystem for the STTM agent?
+  Can tools read/write per-run state that persists across conversation turns?
+- Can skills be loaded on demand by the agent (progressive disclosure)?
+Propose the limit values needed for the design below.
 
-3. Error messages: every context_conflict must show both values, e.g.
-   "layer: agent 'silver_to_gold' vs mapping 'bronze_to_silver'".
+Stage 1 — draft store + item tools:
+- Draft = GeneratorOutput-shaped items + skipped/assumptions/questions, with a
+  version number, stored in run state and persisted with the conversation.
+- write_items(items, mode=add|replace) → returns only a summary (ids written,
+  count, schema errors). get_items(ids) → returns those items. Never return the
+  full draft unless asked by id.
+- validate_draft() → existing item validation + coverage, on the spec (Stage 2)
+  → short list: item_id/field + error. Records "validated version N, clean/errors".
 
-4. Tests:
-   - agent omits schemas/table → filled from the CSV, run continues
-   - agent passes wrong-case or wrong schemas → ignored, run continues
-   - layer derivable → used; agent contradicts it → error with both values
-   - layer not derivable and agent omits it → clear error asking for the layer
-   - keys marked in CSV → used; not marked and agent omits them → clear error
-   - agent-supplied keys not in the mapping → error naming the column
+Stage 2 — spec + edit_spec:
+- Spec = editable copy of parsed rows + settings (layer, business_keys,
+  load_mode, scope, excluded_checks) + annotations, filled by code from the CSV,
+  persisted with the conversation.
+- edit_spec(ops): remove_row(row, reason), update_row(row, field, value, reason),
+  add_row(fields, reason), set(setting, value, reason), annotate(target, text).
+  Code validates every op immediately (row exists, names real, join columns
+  exist) and returns errors to the agent. Every op is logged with its reason.
+- Everything downstream (validation, coverage, review, render) reads the spec only.
+  Annotated columns: code checks become warnings, not errors.
+
+Stage 3 — review + publish gate + caps:
+- review_draft() → existing narrow reviewer (separate LLM call, fixed prompt) on
+  items + spec rows + annotations → short findings list. Records "reviewed version N".
+- publish() refuses unless the CURRENT draft version is validated clean and
+  reviewed. Renders, saves, returns link + warnings + a summary of spec edits
+  (e.g. "rows 12, 13 removed: user said wrong layer").
+- Caps (settings): max 3 validate rounds, max 2 review rounds per turn. At the
+  cap: if validation is clean, publish with open findings as warnings; else
+  fail with the error list. No artifact on failure.
+
+Stage 4 — agent prompt + skill:
+- Agent prompt: workflow guidance (understand → clarify if needed → edit spec →
+  write items in groups → validate → fix → review → fix → publish), when to ask
+  the user, never invent names, record every user decision via edit_spec.
+- Move check-writing rules (V-check catalogue, SQL rules, records_checked /
+  records_failed, one item per check per column) into a skill the agent loads
+  when writing items, not into the always-on prompt.
+- Remove the generate_items pipeline from this worktree once the agent path works.
+
+Stage 5 — tests (mocked LLM):
+- publish refuses without validate/review on the current version; editing items
+  after review bumps the version and requires review again
+- caps: hitting the review cap publishes with warnings; validation errors at the
+  cap fail with no artifact
+- edit_spec: remove_row → coverage no longer requires those rows; update_row to a
+  lookup with a join → join counts as justified; invalid ops rejected
+- multi-turn: spec and draft persist; "skip null checks" → set excluded_checks →
+  revalidate → publish
+- tool outputs never contain the full draft (size assertion)
+
+Report after each stage: files changed, git diff --stat, test counts.
+```
+
+Paste Stage 0's report here before letting it build. The current limits matter most: **6 model calls, 8 tool calls and 2k output tokens per agent turn** would block this design outright. The agent needs far more room, and we should set the new limits deliberately, not let Copilot guess them.
