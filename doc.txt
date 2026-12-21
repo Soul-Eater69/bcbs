@@ -1,19 +1,60 @@
-Skip context_search for STTM-bound requests. Change only the DELIA flow, the
-STTM adapter (for the flag) and settings. Other agents unchanged. No live
-generation, no commits.
+Change approach: code supplies FACTS and checks DECISIONS; the STTM agent
+INTERPRETS the mapping and decides; the user is asked only when the agent is
+genuinely unsure. Don't add special-case rules (e.g. surrogate/hash detection)
+in code. No live generation, no commits.
 
-1. Before context_search, set sttm_bound = True if:
-   - this request produced a valid STTM run (prepare_sttm_chat parsed the
-     attached CSV as an STTM), OR
-   - the conversation flag sttm_waiting is set (STTM's last reply asked the
-     user a question). Add the flag if it doesn't exist: the STTM adapter sets
-     it when STTM ends a turn with a clarifying question, and clears it when
-     STTM publishes or fails, or when another agent handles the conversation.
-2. If sttm_bound and settings.skip_context_search_for_sttm (default True): skip
-   context_search, pass empty context, log "context_search skipped: <reason>".
-3. Guardrail and supervisor still run unchanged and still route to STTM.
-4. Tests: STTM CSV attached → skipped; sttm_waiting + answer without CSV →
-   skipped; finished STTM turn + unrelated question → search runs; non-STTM
-   CSV → search runs; setting False → search runs.
+Context: the agent relayed a code error "no source column for business-key
+target 'id'". In this CSV, row 1 has target `id`, no source column, transformation
+hash_key(key,'md5'), ROLLUP_KEY=Y; row 2 maps key → key and is flagged Y in
+column R. An LLM looking at these rows can work out that id is a surrogate and
+key → key is the business key; code shouldn't decide that or ask about it.
+
+1. Observations instead of resolution.
+   Replace business-key *resolution* in _resolve_business_keys with key
+   *observations* included in the agent's input. Per row: key-type flags with
+   their header names (ROLLUP_KEY, column R, any other key or critical
+   indicators), whether a source column exists, the transformation, and rows
+   with no target column. Code must not raise a clarification just because a
+   key-flagged column has no source.
+
+2. The agent tells code its decision through the tool call.
+   - Current path: generate_items(context=MappingContext) carries
+     business_keys = [{source_column, target_column}] plus a new optional
+     key_notes = [{column, role: "surrogate"|"other", reason}].
+   - If the edit_spec tool exists (agent-generator worktree), accept the same
+     via edit_spec(set business_keys …, annotate <column> …).
+   Agent prompt, one general rule: "Choose business keys from the
+   observations. If a flagged key is computed from other columns, reason about
+   what it is and record a note. Ask the user only if genuinely ambiguous,
+   explaining what you found and proposing an answer."
+
+3. Code checks the decision (facts only) and answers the AGENT.
+   - Check: each key column exists; each source → target pair matches a real
+     mapping row; key_notes refer to real columns.
+   - On failure, return a normal tool result to the agent (not a terminal
+     SttmError, not shown to the user), with the specific problem and helpful
+     facts, e.g. "business_keys: target column 'Key_Id' not found. Mapped
+     target columns include: key, sourceId, id, …".
+   - The agent may then correct and call again, or ask the user.
+   - Cap the corrections (e.g. 2 failed key decisions per turn); after that,
+     the agent must ask the user. Only stop the run if no valid key exists and
+     the agent hasn't asked.
+   - A surrogate noted in key_notes requires a V12 hash check for that column
+     (coverage reads it from the context/spec).
+
+4. List, don't change: every other place where code currently interprets the
+   mapping and decides or raises a question itself (layer, lookups/joins,
+   mixed sources, row exclusions, duplicates/conflicts, deprecated rows like
+   promptKey/promptValue with no target). For each: file:line, what it decides,
+   whether it could become an observation + agent decision.
+
+5. Tests (mock the agent's decisions):
+   - this CSV, agent chooses key → key + id as surrogate → passes; V12 required for id
+   - agent chooses id → id (no source row) → fact error returned to the agent
+     as a tool result; agent corrects to key → key → passes
+   - two failed decisions → agent must ask the user; no run-stopping error is
+     shown to the user directly
+   - no keys chosen and no question asked → clear failure
+   - observations include flags, source presence and transformations for each row
 
 Report files changed, git diff --stat and test counts.
