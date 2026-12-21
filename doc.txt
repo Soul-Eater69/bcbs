@@ -1,28 +1,34 @@
-Category fix: repair merges must be per-item, not all-or-nothing.
-No live generation, no commits.
+Two category fixes from the omission analysis. No live generation, no commits.
 
-1. In _merge_item_repairs and _merge_generator_repairs (and any other repair
-   merge), replace the "exact set of ids or reject all" rule with per-item
-   handling:
-   - returned item whose id was flagged → re-validate it; if valid, apply it;
-     if invalid, keep the previous valid version
-   - flagged id missing from the repair → keep the original; its finding/error
-     stays (warning after review, error after validation repair as today)
-   - returned id that wasn't flagged → ignore, log
-   - duplicate id → use the first, log the rest
-   Same behaviour for the validation repair and the reviewer repair.
+1. Mechanical checks from code templates (LLM no longer writes them):
+   - V01 (tables exist), V02 (schema vs mapping), V03 (row counts; uses the
+     load mode if known, otherwise generated with an open question about the
+     load mode), V04 (key unique / not null), V16a / V16b (key reconciliation),
+     and V16c for DIRECT mappings (no transformation): compare source vs
+     target per column, joined on the business key.
+   - All templates use the existing result contract (records_checked /
+     records_failed) and pass the same item validator.
+   - The generator prompt: write only checks for transformed columns
+     (V06–V15, V_CUSTOM, V16c for transformed columns); don't write the
+     template checks. Coverage expects the template checks from code.
 
-2. Run record: per repair, per item, an outcome: applied |
-   rejected_invalid (with the validation error) | missing_from_repair |
-   ignored_unflagged | duplicate. Counts plus item ids, no content.
+2. Repair response must account for every flagged id:
+   - Repair schema: a list of {item_id (enum of flagged ids), action:
+     "fixed" | "cannot_fix", check (required if fixed), reason (required if
+     cannot_fix)}. Applies to validation repair and reviewer repair.
+   - fixed → validate + apply per item (existing per-item merge).
+   - cannot_fix → keep the original; add the reason as an open question
+     (shown to the user and written to the file).
+   - flagged id not returned → keep the original, record "no_response" with a
+     warning.
+   - Prompt: "Return one entry for EVERY listed id: fixed with the corrected
+     check, or cannot_fix with the missing information."
 
-3. Tests: repair returns 2 of 3 flagged → 2 applied, 1 kept original;
-   extra unflagged id → ignored, others applied; duplicate → first used;
-   repaired item invalid → previous version kept; outcomes recorded.
+3. Run record: per repair call, output tokens and finish_reason; per item, its
+   outcome (fixed / cannot_fix / no_response / rejected_invalid).
 
-4. Report only (no change): from the last batch's run records, how many
-   reviewer findings were about missing information (load mode, retention,
-   business rules not in the mapping) vs fixable from the mapping. If the
-   records don't have enough, say what's missing.
-
+Tests: template checks generated and valid for all batch STTMs; generator no
+longer emits template check ids; repair with cannot_fix → question created;
+repair missing an id → no_response recorded; outcomes and finish_reason in
+the run record.
 Run STTM unit tests; report counts.
