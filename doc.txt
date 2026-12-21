@@ -1,34 +1,24 @@
-Two category fixes from the omission analysis. No live generation, no commits.
+Rerun analysis: templates work, but the review stage counts and scope are wrong.
+Two category fixes; no live generation, no commits.
 
-1. Mechanical checks from code templates (LLM no longer writes them):
-   - V01 (tables exist), V02 (schema vs mapping), V03 (row counts; uses the
-     load mode if known, otherwise generated with an open question about the
-     load mode), V04 (key unique / not null), V16a / V16b (key reconciliation),
-     and V16c for DIRECT mappings (no transformation): compare source vs
-     target per column, joined on the business key.
-   - All templates use the existing result contract (records_checked /
-     records_failed) and pass the same item validator.
-   - The generator prompt: write only checks for transformed columns
-     (V06–V15, V_CUSTOM, V16c for transformed columns); don't write the
-     template checks. Coverage expects the template checks from code.
+1. Review scope: send only LLM-written checks to the reviewer (exclude all
+   code-template checks: V01, V02, V03, V04, V16a, V16b, V16c for direct
+   mappings). Template checks are verified by unit tests, not review. Drop any
+   reviewer finding that targets a template check id (enum excludes them anyway).
 
-2. Repair response must account for every flagged id:
-   - Repair schema: a list of {item_id (enum of flagged ids), action:
-     "fixed" | "cannot_fix", check (required if fixed), reason (required if
-     cannot_fix)}. Applies to validation repair and reviewer repair.
-   - fixed → validate + apply per item (existing per-item merge).
-   - cannot_fix → keep the original; add the reason as an open question
-     (shown to the user and written to the file).
-   - flagged id not returned → keep the original, record "no_response" with a
-     warning.
-   - Prompt: "Return one entry for EVERY listed id: fixed with the corrected
-     check, or cannot_fix with the missing information."
+2. Re-check contract: the re-check returns exactly one status per ORIGINAL
+   open finding: {finding_id, status: resolved | still_open, note}. No new
+   findings. Final warnings = still_open findings only (plus cannot_fix reasons
+   as open questions).
 
-3. Run record: per repair call, output tokens and finish_reason; per item, its
-   outcome (fixed / cannot_fix / no_response / rejected_invalid).
+3. Metrics in the run record: give each finding a stable finding_id
+   (item_id + short issue key) so initial vs final counts compare the same
+   findings. Report: initial findings, fixed, cannot_fix (by reason), still_open.
 
-Tests: template checks generated and valid for all batch STTMs; generator no
-longer emits template check ids; repair with cannot_fix → question created;
-repair missing an id → no_response recorded; outcomes and finish_reason in
-the run record.
+4. Report only: for story Bronze→Silver, the validation errors after repair
+   (placeholders, the 6 missing V09 checks, the relation name): are any of these
+   in template-owned checks?
+
+Tests: template checks absent from the reviewer payload; re-check can't add
+findings; final count = still_open; finding_ids stable across review and re-check.
 Run STTM unit tests; report counts.
