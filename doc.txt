@@ -1,4 +1,3 @@
-In the reviewer's structured output, constrain item_id to the IDs of the current items: build the findings schema per run with Literal[...]/enum of existing item_ids (pydantic.create_model). Same for review repair and re-check outputs where they reference item_ids.
-Tell me whether PlatformChatModel sends the schema in strict mode (guaranteed enum) or not.
-Keep the fallback: if a finding still has an unknown id, drop it, log it and continue; no retry.
-Tests: schema contains exactly the current ids; an out-of-list id is rejected by validation; fallback drop still works.
+Citation correction must be removed entirely (no LLM call, no quote validation, code/prompt/tests deleted); the quote stays only as an optional hint for repair. Confirm it's gone and the max is 5 calls.
+Confirm unknown ids drop only that finding, not the whole reviewer response: add a test with 3 valid findings + 1 unknown id → 3 kept, 1 logged, no retry, no failure.
+Check whether the gateway model supports strict: true structured output. Don't enable it yet; just tell me what's needed (model/version, schema constraints).
