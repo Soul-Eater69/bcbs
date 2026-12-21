@@ -1,24 +1,55 @@
-Rerun analysis: templates work, but the review stage counts and scope are wrong.
-Two category fixes; no live generation, no commits.
+Build and run a multi-turn quality evaluation for STTM using the attached
+sttm_multiturn_scenarios.yaml. Don't change the pipeline code. No commits.
 
-1. Review scope: send only LLM-written checks to the reviewer (exclude all
-   code-template checks: V01, V02, V03, V04, V16a, V16b, V16c for direct
-   mappings). Template checks are verified by unit tests, not review. Drop any
-   reviewer finding that targets a template check id (enum excludes them anyway).
+Goal: measure whether STTM follows each user instruction across a conversation,
+changes nothing else, keeps earlier decisions, and keeps output quality.
 
-2. Re-check contract: the re-check returns exactly one status per ORIGINAL
-   open finding: {finding_id, status: resolved | still_open, note}. No new
-   findings. Final warnings = still_open findings only (plus cannot_fix reasons
-   as open questions).
+1. Adapt the scenarios to the STTM files you already have
+   - Use the STTM files from the batch runs (engagement, theme, prodmod, story,
+     epic; Bronze→Silver and Silver→Gold). For each scenario, pick the matching
+     file.
+   - If a scenario names a mapping you don't have, or its columns don't exist
+     in that file, adapt it to the closest file you have: rewrite the messages
+     with that file's real table/column names and keep what the turn is testing.
+   - Fill {target_table}, {source_table}, {catalog}, {key} from the parsed mapping.
+   - Before running anything, list every scenario → file choice and every
+     rename/rewrite you made.
 
-3. Metrics in the run record: give each finding a stable finding_id
-   (item_id + short issue key) so initial vs final counts compare the same
-   findings. Report: initial findings, fixed, cannot_fix (by reason), still_open.
+2. Build the harness
+   - Runner: same API path as the batch script. One new conversation per
+     scenario run; send turns in order; wait for each reply. Per turn, save:
+     reply text, outcome (published | question | answer_only | failed),
+     artifact id + JSON sidecar, run record (model calls, tokens, seconds,
+     routing, review counts). Resumable if interrupted.
+   - Checker (code only): diff each version's JSON items against the previous
+     version (item_id + SQL hash). Evaluate every expectation key in the YAML:
+     outcome (single or list), routed_to, added_checks, removed_checks,
+     changed_checks, unchanged (collateral changes), skipped (+ reason),
+     sql_contains, sql_not_contains (case/whitespace-insensitive),
+     question_mentions, answer_mentions, must_not: silently_ignore,
+     still_true (earlier turns' expectations still hold).
+   - `judge` notes: don't call an LLM. List them in the report with the
+     relevant changed SQL for manual review.
+   - Dry-run mode: validates the YAML and the scenario → file mapping
+     without calling the API.
 
-4. Report only: for story Bronze→Silver, the validation errors after repair
-   (placeholders, the 6 missing V09 checks, the relation name): are any of these
-   in template-owned checks?
+3. Run in stages; stop and report if something is broken
+   a) Dry run.
+   b) Pilot: engagement_keys_and_hash, epic_backlog_lookup and
+      ambiguous_reference, once each. Show me results and any harness problems,
+      then wait for my confirmation.
+   c) After I confirm: all scenarios once.
 
-Tests: template checks absent from the reviewer payload; re-check can't add
-findings; final count = still_open; finding_ids stable across review and re-check.
-Run STTM unit tests; report counts.
+4. Report (Markdown + CSV)
+   - Per turn: scenario, turn, message, expected vs actual outcome,
+     instruction followed (yes/no + which expectation failed), collateral
+     changes (count + item ids), earlier decisions held, still-open review
+     findings, asked when expected / didn't ask when not, tokens, model calls,
+     seconds.
+   - Summary: instruction-following %, mean collateral changes per turn,
+     persistence failures (still_true), quality trend first → last turn,
+     results by mapping size, total run time.
+   - Judge items with the changed SQL, for manual review.
+
+Rules: keep the server running for the whole run; don't save tokens,
+credentials or secrets in any output; don't modify the STTM files.
