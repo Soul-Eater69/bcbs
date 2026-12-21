@@ -1,3 +1,28 @@
-Citation correction must be removed entirely (no LLM call, no quote validation, code/prompt/tests deleted); the quote stays only as an optional hint for repair. Confirm it's gone and the max is 5 calls.
-Confirm unknown ids drop only that finding, not the whole reviewer response: add a test with 3 valid findings + 1 unknown id → 3 kept, 1 logged, no retry, no failure.
-Check whether the gateway model supports strict: true structured output. Don't enable it yet; just tell me what's needed (model/version, schema constraints).
+Category fix: repair merges must be per-item, not all-or-nothing.
+No live generation, no commits.
+
+1. In _merge_item_repairs and _merge_generator_repairs (and any other repair
+   merge), replace the "exact set of ids or reject all" rule with per-item
+   handling:
+   - returned item whose id was flagged → re-validate it; if valid, apply it;
+     if invalid, keep the previous valid version
+   - flagged id missing from the repair → keep the original; its finding/error
+     stays (warning after review, error after validation repair as today)
+   - returned id that wasn't flagged → ignore, log
+   - duplicate id → use the first, log the rest
+   Same behaviour for the validation repair and the reviewer repair.
+
+2. Run record: per repair, per item, an outcome: applied |
+   rejected_invalid (with the validation error) | missing_from_repair |
+   ignored_unflagged | duplicate. Counts plus item ids, no content.
+
+3. Tests: repair returns 2 of 3 flagged → 2 applied, 1 kept original;
+   extra unflagged id → ignored, others applied; duplicate → first used;
+   repaired item invalid → previous version kept; outcomes recorded.
+
+4. Report only (no change): from the last batch's run records, how many
+   reviewer findings were about missing information (load mode, retention,
+   business rules not in the mapping) vs fixable from the mapping. If the
+   records don't have enough, say what's missing.
+
+Run STTM unit tests; report counts.
