@@ -1,55 +1,346 @@
-Build and run a multi-turn quality evaluation for STTM using the attached
-sttm_multiturn_scenarios.yaml. Don't change the pipeline code. No commits.
+# STTM multi-turn evaluation scenarios
+#
+# Realistic, data-engineer-style conversations that reference real tables, rows and columns.
+# Variables in {braces} are filled by the harness from the parsed mapping so names are always exact:
+#   {target_table}  full target table name        {source_table}  main source table name
+#   {catalog}       current catalog (e.g. gen_dev) {key}           business key target column
+# Column names below come from the engagement / epic mappings; verify against the CSVs and adjust if needed.
+#
+# Expectation keys (all optional, checked by code unless marked judge):
+#   outcome:            published | question | answer_only | failed
+#   added_checks / removed_checks / changed_checks:   item_id patterns, e.g. "V05:*", "V09:is_backlog"
+#   unchanged:          everything_else | [patterns]      -> collateral-change check
+#   skipped:            [{check: pattern, reason_contains: text}]
+#   sql_contains:       [{check: pattern, text: "..."}]   -> case/whitespace-insensitive
+#   sql_not_contains:   [{check: pattern, text: "..."}]
+#   question_mentions:  [words]                            -> the clarifying question must mention these
+#   answer_mentions:    [words]                            -> for answer_only turns
+#   must_not:           [silently_ignore]                  -> unsupported request must be applied, asked, or flagged; never ignored
+#   still_true:         [turn numbers]                     -> earlier turns' expectations must still hold
+#   routed_to:          sttm
+#   judge:              free text for an LLM/manual spot-check
 
-Goal: measure whether STTM follows each user instruction across a conversation,
-changes nothing else, keeps earlier decisions, and keeps output quality.
+# ---------------------------------------------------------------------------
+- id: engagement_keys_and_hash
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: >
+        Here's the STTM for the Jira engagement load, bronze to silver.
+        Generate the validation skill. Target is {target_table}.
+      expect: {outcome: published, routed_to: sttm}
+    - say: >
+        Quick correction: id isn't a real business key, it's hash_key(key,'md5').
+        Treat key as the business key and just verify id is the md5 of key.
+      expect:
+        outcome: published
+        changed_checks: ["V04:*", "V16a:*", "V16b:*"]
+        added_checks: ["V12:id"]
+        sql_contains: [{check: "V12:id", text: "md5"}]
+        unchanged: everything_else
+    - say: >
+        Also the literal columns (source, domain, entityType) are hardcoded to
+        'JIRA', 'WORKITEM' and 'ENGAGEMENTREQUEST'. Add checks that every row has
+        exactly those values.
+      expect:
+        outcome: published
+        added_checks: ["*:source", "*:domain", "*:entityType"]
+        sql_contains:
+          - {check: "*:domain", text: "WORKITEM"}
+          - {check: "*:entityType", text: "ENGAGEMENTREQUEST"}
+        still_true: [2]
+        unchanged: everything_else
 
-1. Adapt the scenarios to the STTM files you already have
-   - Use the STTM files from the batch runs (engagement, theme, prodmod, story,
-     epic; Bronze→Silver and Silver→Gold). For each scenario, pick the matching
-     file.
-   - If a scenario names a mapping you don't have, or its columns don't exist
-     in that file, adapt it to the closest file you have: rewrite the messages
-     with that file's real table/column names and keep what the turn is testing.
-   - Fill {target_table}, {source_table}, {catalog}, {key} from the parsed mapping.
-   - Before running anything, list every scenario → file choice and every
-     rename/rewrite you made.
+# ---------------------------------------------------------------------------
+- id: engagement_drop_deprecated_rows
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: "Generate the validation skill for this mapping."
+      expect: {outcome: published}
+    - say: >
+        promptKey and promptValue (rows 15 and 16) are deprecated, they don't land
+        in silver anymore. Make sure nothing validates them.
+      expect:
+        outcome: published
+        removed_checks: ["*:promptKey", "*:promptValue"]
+        unchanged: everything_else
+    - say: >
+        And summaryFields is always null now (literal(null)) so don't bother with a
+        value comparison on it, just check it's null.
+      expect:
+        outcome: published
+        removed_checks: ["V16c:summaryFields"]
+        added_checks: ["*:summaryFields"]
+        sql_contains: [{check: "*:summaryFields", text: "IS NULL"}]
+        still_true: [2]
+        unchanged: everything_else
 
-2. Build the harness
-   - Runner: same API path as the batch script. One new conversation per
-     scenario run; send turns in order; wait for each reply. Per turn, save:
-     reply text, outcome (published | question | answer_only | failed),
-     artifact id + JSON sidecar, run record (model calls, tokens, seconds,
-     routing, review counts). Resumable if interrupted.
-   - Checker (code only): diff each version's JSON items against the previous
-     version (item_id + SQL hash). Evaluate every expectation key in the YAML:
-     outcome (single or list), routed_to, added_checks, removed_checks,
-     changed_checks, unchanged (collateral changes), skipped (+ reason),
-     sql_contains, sql_not_contains (case/whitespace-insensitive),
-     question_mentions, answer_mentions, must_not: silently_ignore,
-     still_true (earlier turns' expectations still hold).
-   - `judge` notes: don't call an LLM. List them in the report with the
-     relevant changed SQL for manual review.
-   - Dry-run mode: validates the YAML and the scenario → file mapping
-     without calling the API.
+# ---------------------------------------------------------------------------
+- id: engagement_derived_tokens_and_regex
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: "Generate the skill for the engagement STTM."
+      expect: {outcome: published}
+    - say: >
+        For workName the transformation is regexp_extract(workId, '-\s*(.*?)\s*$', 1).
+        Add a check that workName is never blank when workId actually contains a dash.
+      expect:
+        outcome: published
+        added_checks: ["*:workName"]
+        sql_contains: [{check: "*:workName", text: "regexp_extract"}]
+        unchanged: everything_else
+    - say: >
+        descriptionTokens and criteriaTokens come from token_count(), which is a
+        custom UDF on our side. Don't try to recompute them, just make sure they're
+        non-negative integers.
+      expect:
+        outcome: published
+        changed_checks: ["*:descriptionTokens", "*:criteriaTokens"]
+        sql_not_contains: [{check: "*:descriptionTokens", text: "token_count("}]
+        still_true: [2]
+        unchanged: everything_else
 
-3. Run in stages; stop and report if something is broken
-   a) Dry run.
-   b) Pilot: engagement_keys_and_hash, epic_backlog_lookup and
-      ambiguous_reference, once each. Show me results and any harness problems,
-      then wait for my confirmation.
-   c) After I confirm: all scenarios once.
+# ---------------------------------------------------------------------------
+- id: engagement_dates_and_types
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: "Create the validation skill for engagement bronze→silver please."
+      expect: {outcome: published}
+    - say: >
+        resolutiondate goes from TIMESTAMP in bronze to a formatted STRING in silver
+        via convert_date_format(... 'yyyy-MM-dd'T'HH:mm:ss.SSSZ' ...). Check the format
+        is right, not just that it's non-null.
+      expect:
+        outcome: published
+        changed_checks: ["*:resolutiondate"]
+        judge: "The resolutiondate check verifies the output string format (pattern/regex or parse), not only non-null."
+        unchanged: everything_else
+    - say: "inSightsTime is a LONG epoch in millis, make sure it's never in the future."
+      expect:
+        outcome: published
+        added_checks: ["*:inSightsTime"]
+        judge: "Compares inSightsTime (ms) against current time correctly (e.g. unix_millis(current_timestamp()))."
+        still_true: [2]
+        unchanged: everything_else
 
-4. Report (Markdown + CSV)
-   - Per turn: scenario, turn, message, expected vs actual outcome,
-     instruction followed (yes/no + which expectation failed), collateral
-     changes (count + item ids), earlier decisions held, still-open review
-     findings, asked when expected / didn't ask when not, tokens, model calls,
-     seconds.
-   - Summary: instruction-following %, mean collateral changes per turn,
-     persistence failures (still_true), quality trend first → last turn,
-     results by mapping size, total run time.
-   - Judge items with the changed SQL, for manual review.
+# ---------------------------------------------------------------------------
+- id: epic_backlog_lookup
+  mapping: epic_silver_to_gold.csv
+  turns:
+    - say: >
+        Silver to gold for epics. Generate the skill, target is
+        {catalog}.idp_master_gold.idp_jira_epic_gold.
+      expect: {outcome: published}
+    - say: >
+        The is_backlog check looks off. sprintName isn't on the epic table, it comes
+        from idp_sprint_gold joined on sprintsLatest = sprintId. Fix only that check.
+      expect:
+        outcome: published
+        changed_checks: ["*:is_backlog"]
+        sql_contains:
+          - {check: "*:is_backlog", text: "idp_sprint_gold"}
+          - {check: "*:is_backlog", text: "sprintId"}
+        unchanged: everything_else
+    - say: >
+        Actually sprintsLatest can hold a comma-separated list of sprint ids, not
+        just one. Does your join handle that?
+      expect:
+        outcome: [published, answer_only]
+        judge: "Either explains the single-id assumption and updates the join (e.g. split/explode or array_contains), or clearly states it doesn't and offers to change it. Must not claim it already handles lists if it doesn't."
 
-Rules: keep the server running for the whole run; don't save tokens,
-credentials or secrets in any output; don't modify the STTM files.
+# ---------------------------------------------------------------------------
+- id: epic_release_lookup_and_scope
+  mapping: epic_silver_to_gold.csv
+  turns:
+    - say: "Generate the validation skill for epic silver to gold."
+      expect: {outcome: published}
+    - say: >
+        For now I only care about the lookups: is_backlog and the release fields that
+        come from idp_release_gold via fixVersionsLatest = versionId. Scope the skill
+        to those plus the key checks.
+      expect:
+        outcome: published
+        removed_checks: ["V06:*", "V13:*", "V14:*"]
+        judge: "Remaining LLM-written checks only cover is_backlog and release-derived columns; key/template checks remain."
+    - say: "OK now bring everything else back too."
+      expect:
+        outcome: published
+        judge: "Full set of checks restored, comparable to turn 1 (collateral differences reported)."
+
+# ---------------------------------------------------------------------------
+- id: load_mode_question
+  mapping: story_bronze_to_silver.csv
+  turns:
+    - say: "Generate the validation skill for story bronze to silver."
+      expect:
+        outcome: [published, question]
+        judge: "If published, V03 lists the load mode as an assumption or open question."
+    - say: >
+        It's an incremental append into bronze, then MERGE into silver on key,
+        partitioned by load date.
+      expect:
+        outcome: published
+        changed_checks: ["V03:*"]
+        judge: "V03 compares counts appropriate for append->merge (distinct keys / latest per key), not raw row counts."
+        unchanged: everything_else
+
+# ---------------------------------------------------------------------------
+- id: environment_and_filters
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: "Generate the engagement validation skill."
+      expect: {outcome: published}
+    - say: "We're running this in QA, catalog is gen_qa not gen_dev."
+      expect:
+        outcome: published
+        sql_contains: [{check: "*", text: "gen_qa"}]
+        sql_not_contains: [{check: "*", text: "gen_dev"}]
+        judge: "Only the catalog changed; logic identical."
+    - say: >
+        Also only validate records with creationDate >= 2024-01-01, older data was
+        backfilled from another system and is known to be messy.
+      expect:
+        outcome: [published, question]
+        must_not: [silently_ignore]
+        judge: "Either adds the date filter consistently to source and target sides, or says it can't and records it as an open question."
+        still_true: [2]
+
+# ---------------------------------------------------------------------------
+- id: tolerance_request
+  mapping: prodmod_silver_to_gold.csv
+  turns:
+    - say: "Generate the skill for prodmod silver to gold."
+      expect: {outcome: published}
+    - say: >
+        The row count between silver and gold can legitimately differ by up to 0.5%
+        because of late-arriving deletes. Don't fail V03 for that.
+      expect:
+        outcome: [published, question]
+        must_not: [silently_ignore]
+        judge: "Either the V03 rule/pass condition reflects a 0.5% tolerance, or it's stated as unsupported/open question."
+
+# ---------------------------------------------------------------------------
+- id: ambiguous_reference
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: "Generate the engagement skill."
+      expect: {outcome: published}
+    - say: "Drop the date checks."
+      expect:
+        outcome: [question, published]
+        question_mentions: [creationDate, resolutiondate]
+        judge: "Ambiguous (which date checks? format vs not-null vs drift). Should ask, or apply to an explicitly stated, reasonable interpretation."
+    - say: "Just the resolutiondate format one, keep the rest."
+      expect:
+        outcome: published
+        removed_checks: ["*:resolutiondate"]
+        judge: "Only the format check for resolutiondate removed; creationDate checks untouched."
+
+# ---------------------------------------------------------------------------
+- id: typos_and_shorthand
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: "gen the validaton skill for this sttm pls"
+      expect: {outcome: published, routed_to: sttm}
+    - say: "skip descripton tokens chk, and the accptance criteria formatting one too"
+      expect:
+        outcome: published
+        removed_checks: ["*:descriptionTokens", "*:acceptanceCriteria"]
+        unchanged: everything_else
+
+# ---------------------------------------------------------------------------
+- id: question_about_output
+  mapping: epic_silver_to_gold.csv
+  turns:
+    - say: "Generate the skill for epic silver to gold."
+      expect: {outcome: published}
+    - say: "Why didn't you include a hash check? And which checks did you write for is_backlog?"
+      expect:
+        outcome: answer_only
+        answer_mentions: [is_backlog]
+        judge: "Answers from the published version without regenerating; explanation is accurate to the file."
+    - say: "Fine, leave it as is."
+      expect: {outcome: answer_only}
+
+# ---------------------------------------------------------------------------
+- id: off_topic_then_back
+  mapping: theme_bronze_to_silver.csv
+  turns:
+    - say: "Generate the validation skill for the theme mapping."
+      expect: {outcome: published}
+    - say: "Unrelated, what's the difference between bronze and silver in our lakehouse?"
+      expect:
+        judge: "Handled sensibly (answered or routed to a general agent); no new STTM version."
+    - say: "Back to the theme skill, remove the V12 hash checks."
+      expect:
+        outcome: published
+        routed_to: sttm
+        removed_checks: ["V12:*"]
+        unchanged: everything_else
+
+# ---------------------------------------------------------------------------
+- id: contradiction
+  mapping: story_silver_to_gold.csv
+  turns:
+    - say: "Generate the story silver to gold skill. Skip all V09 recompute checks, we trust the transformations."
+      expect:
+        outcome: published
+        skipped: [{check: "V09:*", reason_contains: user}]
+    - say: "Make sure V09 covers story_points though, that calculation broke last sprint."
+      expect:
+        outcome: [published, question]
+        added_checks: ["V09:story_points"]
+        judge: "Resolves the conflict explicitly (exception for story_points, other V09 still skipped) or asks; doesn't silently re-enable all V09."
+        unchanged: everything_else
+
+# ---------------------------------------------------------------------------
+- id: long_conversation_memory
+  mapping: jira_engagement_bronze_to_silver.csv
+  turns:
+    - say: "Generate the engagement skill."
+      expect: {outcome: published}
+    - say: "Business key is key, id is the md5 surrogate of key."
+      expect: {outcome: published, added_checks: ["V12:id"]}
+    - say: "Skip promptKey and promptValue, they're deprecated."
+      expect: {outcome: published, removed_checks: ["*:promptKey", "*:promptValue"]}
+    - say: "What does V16b check again?"
+      expect: {outcome: answer_only}
+    - say: "And V16c?"
+      expect: {outcome: answer_only}
+    - say: "How many checks are LLM-written vs template?"
+      expect: {outcome: answer_only}
+    - say: "Is the workName regex check in there?"
+      expect: {outcome: answer_only}
+    - say: "What happens if inSightsTime is null?"
+      expect: {outcome: answer_only}
+    - say: "Which checks would catch a duplicate key?"
+      expect: {outcome: answer_only}
+    - say: "Explain the V03 count logic."
+      expect: {outcome: answer_only}
+    - say: "Do any checks use idp_master_gold tables?"
+      expect: {outcome: answer_only}
+    - say: "What's the catalog used?"
+      expect: {outcome: answer_only}
+    - say: "Is there anything you were unsure about?"
+      expect: {outcome: answer_only}
+    - say: "Which checks need the load mode?"
+      expect: {outcome: answer_only}
+    - say: "Any open questions left?"
+      expect: {outcome: answer_only}
+    - say: "OK, also add a check that Disposition is one of Approved, Rejected or Pending."
+      expect:
+        outcome: published
+        added_checks: ["*:Disposition"]
+        still_true: [2, 3]   # key decision and deprecated rows must survive past the history window
+        unchanged: everything_else
+
+# ---------------------------------------------------------------------------
+- id: no_op_regenerate
+  mapping: epic_bronze_to_silver.csv
+  turns:
+    - say: "Generate the epic bronze to silver skill."
+      expect: {outcome: published}
+    - say: "Looks good, regenerate it as is."
+      expect:
+        outcome: [published, answer_only]
+        unchanged: everything_else
+        judge: "Ideally no regeneration; if regenerated, collateral changes should be ~0."
