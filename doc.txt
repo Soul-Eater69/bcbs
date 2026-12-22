@@ -1,32 +1,68 @@
-Pilot findings. Two pipeline fixes (category-level) and two harness fixes.
-No commits.
+# STTM multi-turn evaluation: pilot analysis
 
-Pipeline:
-1. Revisions must only change affected items. On a follow-up, the LLM gets
-   the previous items + the user's change. It returns only the items it changes
-   (plus additions/removals). All other previous LLM items are copied unchanged
-   into the new version (same item_id, same SQL). Template checks are rebuilt
-   by code as now. Record per revision: changed / added / removed / carried-over counts.
-   (Engagement turn 2 rewrote 7 unrelated checks with no reason: V06:resolutiondate,
-   V09:domain/entityType/source/summaryFields/workId/workName.)
+Dec 21, 2026 · @Mahesh Reddy Changal
 
-2. Previous version access by item, not by file lines. The agent must not
-   read the published Markdown via inspection to make a change. Give it a tool
-   get_published_items(ids | summary) that reads the saved JSON sidecar: a
-   summary (ids, check types, columns) or specific items by id. Remove the
-   artifact-inspection path that hit max_artifact_lines=120 for revisions.
-   (Epic turn 2 failed: "inspecting the existing artifact exceeded the
-   permitted inspection range".)
+## What we tested
 
-Harness:
-3. Expectation semantics: added_checks means "present after this turn" (pass
-   if it already existed, and note "already present"); keep removed/changed as
-   diffs. Update engagement_keys_and_hash turns 2 and 3 accordingly.
-4. Don't stop the whole run on a failed turn: record it, skip the rest of that
-   scenario, continue with the next scenario.
+We tested whether the skill file stays correct when a user asks for changes over several messages.
 
-Tests for 1 and 2 (mocked LLM): a revision touching one item carries over all
-others unchanged; get_published_items returns summary and items by id; a
-targeted fix on a 95-row mapping works without artifact inspection.
-Run STTM unit tests; report counts. Then rerun the 3 pilot scenarios once and
-report.
+A test program sent realistic messages one after another. After each reply it checked:
+
+1. Did it make the change we asked for?
+2. Did it leave everything else alone?
+3. Did it remember what was decided earlier?
+
+We tried 3 conversations (8 messages in total) on two mappings: a small one (25 rows) and a large one (95 rows).
+
+## Results
+
+| What we checked | Result |
+| --- | --- |
+| First request created a file | 3 of 3 |
+| Changes done correctly | 5 of 8 |
+| Other checks changed by mistake | None |
+| Earlier decisions forgotten | 2 times |
+| Server errors | 1 (large mapping) |
+| Time per message | About 20 to 75 seconds |
+
+This was a small first test. It shows what to fix, not a final score.
+
+## What works
+
+- **Changes are precise.** When we asked for one change, only that check changed. Everything else stayed exactly the same.
+- **The first file is good.** On the small mapping, it found the right key column and added the fixed-value checks without being told.
+- **Unclear requests are handled sensibly.** “Drop the date checks” removed the one date check that existed.
+
+## What went wrong
+
+| What the user asked | What happened | Why |
+| --- | --- | --- |
+| “Also check the fixed-value columns” | The request failed | It forgot the key column the user had confirmed earlier |
+| “Remove only the date format check, keep the rest” | It added back a check that had already been removed | It forgot the check was removed and misread the message |
+| “Fix only the backlog check” (large mapping) | Server error, nothing saved | Not known yet |
+
+The main reason for the first two: the user’s earlier choices are kept only in the chat. The system has to reread the chat every time, and sometimes gets it wrong. Saving those choices with the file would fix this.
+
+## Is quality getting worse over time?
+
+No. The number of open issues stayed about the same after each change (1 → 1 in one conversation, 5 → 6 → 5 in another), and nothing else changed by mistake.
+
+Most open issues are missing information, not mistakes: for example, how some custom functions work, or how the data is loaded.
+
+Our longest test was 3 messages, so very long conversations are not tested yet.
+
+## Does the input keep growing?
+
+No. The amount of text sent to the model stayed about the same for each message (about 55,000 to 66,000 tokens). The model gets a short list of the previous checks, not the whole chat.
+
+Two things to watch:
+
+- **Long conversations.** The agent still reads recent chat messages, so its input can grow.
+- **Large mappings.** The 95-row mapping needed the most input, and it is the one that hit the server error.
+
+## Next steps
+
+1. Save the user’s choices (key column, removed checks, answers) with each version of the file.
+2. Find the cause of the server error on the large mapping.
+
+Note: we did not run the SQL. A created file does not prove that its SQL works.
