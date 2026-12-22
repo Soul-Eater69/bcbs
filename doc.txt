@@ -1,68 +1,20 @@
-# STTM multi-turn evaluation: pilot analysis
 
-Dec 21, 2026 · @Mahesh Reddy Changal
+1. Code now writes the simple checks
+The model used to write every check, including the ones that look the same for every mapping, and it often got them wrong or left them out. These now come from fixed code templates, filled with the real table, column and key names from the mapping:
+- V01: source and target tables exist
+- V02: target columns and data types match the mapping
+- V03: source and target row counts match (based on load type)
+- V04: key column is unique and never empty
+- V05: required columns are never empty
+- V16a: every source record made it into the target
+- V16b: every target record came from the source
+- V16c: values copied straight from the source match in the target
+In the last run, 495 checks came from templates and 83 from the model. The model now only writes checks for columns that are transformed (calculations, CASE logic, lookups, hashes, date formats, defaults).
 
-## What we tested
+2. Follow-up changes are precise (new tool: get_published_items)
+When a user asks for a change, only the affected checks change, and everything else is kept exactly as it was. Before, a small request could rewrite unrelated checks (7 in one test); now it's 0.
 
-We tested whether the skill file stays correct when a user asks for changes over several messages.
-
-A test program sent realistic messages one after another. After each reply it checked:
-
-1. Did it make the change we asked for?
-2. Did it leave everything else alone?
-3. Did it remember what was decided earlier?
-
-We tried 3 conversations (8 messages in total) on two mappings: a small one (25 rows) and a large one (95 rows).
-
-## Results
-
-| What we checked | Result |
-| --- | --- |
-| First request created a file | 3 of 3 |
-| Changes done correctly | 5 of 8 |
-| Other checks changed by mistake | None |
-| Earlier decisions forgotten | 2 times |
-| Server errors | 1 (large mapping) |
-| Time per message | About 20 to 75 seconds |
-
-This was a small first test. It shows what to fix, not a final score.
-
-## What works
-
-- **Changes are precise.** When we asked for one change, only that check changed. Everything else stayed exactly the same.
-- **The first file is good.** On the small mapping, it found the right key column and added the fixed-value checks without being told.
-- **Unclear requests are handled sensibly.** “Drop the date checks” removed the one date check that existed.
-
-## What went wrong
-
-| What the user asked | What happened | Why |
-| --- | --- | --- |
-| “Also check the fixed-value columns” | The request failed | It forgot the key column the user had confirmed earlier |
-| “Remove only the date format check, keep the rest” | It added back a check that had already been removed | It forgot the check was removed and misread the message |
-| “Fix only the backlog check” (large mapping) | Server error, nothing saved | Not known yet |
-
-The main reason for the first two: the user’s earlier choices are kept only in the chat. The system has to reread the chat every time, and sometimes gets it wrong. Saving those choices with the file would fix this.
-
-## Is quality getting worse over time?
-
-No. The number of open issues stayed about the same after each change (1 → 1 in one conversation, 5 → 6 → 5 in another), and nothing else changed by mistake.
-
-Most open issues are missing information, not mistakes: for example, how some custom functions work, or how the data is loaded.
-
-Our longest test was 3 messages, so very long conversations are not tested yet.
-
-## Does the input keep growing?
-
-No. The amount of text sent to the model stayed about the same for each message (about 55,000 to 66,000 tokens). The model gets a short list of the previous checks, not the whole chat.
-
-Two things to watch:
-
-- **Long conversations.** The agent still reads recent chat messages, so its input can grow.
-- **Large mappings.** The 95-row mapping needed the most input, and it is the one that hit the server error.
-
-## Next steps
-
-1. Save the user’s choices (key column, removed checks, answers) with each version of the file.
-2. Find the cause of the server error on the large mapping.
-
-Note: we did not run the SQL. A created file does not prove that its SQL works.
+To make this work, the STTM agent has a new tool, get_published_items:
+- What it does: fetches checks from the last published version of the skill file, either a short summary (check IDs, types, columns) or specific checks by ID.
+- How it works: each published file has a JSON copy of its checks saved next to it in Blob storage. The tool finds the latest version for the conversation and reads just the checks the agent asks for from that JSON. It never re-reads the whole Markdown file.
+- Why: to change one check (e.g. "fix only the is_backlog check"), the agent pulls just that check, edits it, and code copies every other check over unchanged. Before, the agent tried to read the whole old file, which failed on large mappings.
