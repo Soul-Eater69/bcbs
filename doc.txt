@@ -1,5 +1,4 @@
-D: experiment-only prompt override. When templates_off is set (debug only), replace just the "write only transformed-column checks / never write template-owned checks" instruction with "write a check for every mapping row in this slice", and keep the rest of the prompt unchanged. Code adds no template checks and keeps what the model writes. Default runs and the real prompt stay untouched.
-
-Make the x-axis "rows the model must write checks for" (actual count per slice). Report coverage separately for transformed rows and direct/rename rows: direct/rename checks are simpler, so the curve is an optimistic estimate and the transformed-row line is the one to trust.
-
-For the transformed-row line, also add one pooled slice: all LLM rows from the 5 Bronze→Silver files together (~88 rows), each keeping its own target table and context.
+Yes, capture the raw generated items for one 40-row epic run (check ids, columns, check type) in the debug record. Compare them against the required ids and report, for each missing one: not written, written under a different id, or written and then dropped (by schema enum, item validation, merge or repair).
+Also check whether the generator schema's item_id enum and item validation allow template-owned ids when templates_off is set.
+Do the same raw-item comparison on one normal run of epic (templates on) for the recurring missing V09/V_CUSTOM checks, to see whether the real coverage gap is the model skipping them or an id/matching problem.
+Don't run the size curve until this is explained.
