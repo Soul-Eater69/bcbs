@@ -1,3 +1,4 @@
-Yes to the proposed fix: experiment coverage from captured items, table matched without the catalog, capture_items always on. In the report, split coverage into: covered with the expected id, covered under another valid id (e.g. V_CUSTOM for V09), skipped with a reason, truly missing.
-Record two pipeline issues next to the batching one, no fixes yet: (1) model-written SQL drops the catalog, so code should qualify table names from the mapping; (2) the coverage rule demands an exact check id, so it should accept any valid check or reasoned skip on the column.
-Then rerun the pilot on epic and story.
+Keep it simple: just the size sweep, no diagnosis.
+Sizes: 10, 20, 40, 60, 80 rows. Run every Bronze→Silver file at every size it has enough rows for (epic, story, prodmod up to 80; theme and engagement up to their size), templates_off, 2 repeats.
+Report one table and one chart: each metric (success, coverage, hallucinations/10, truncation, output tokens, time) averaged across files at each size, plus one line per file on the chart.
+Recommend the largest size before quality drops.
