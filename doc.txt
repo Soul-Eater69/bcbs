@@ -1,4 +1,3 @@
-Yes, capture the raw generated items for one 40-row epic run (check ids, columns, check type) in the debug record. Compare them against the required ids and report, for each missing one: not written, written under a different id, or written and then dropped (by schema enum, item validation, merge or repair).
-Also check whether the generator schema's item_id enum and item validation allow template-owned ids when templates_off is set.
-Do the same raw-item comparison on one normal run of epic (templates on) for the recurring missing V09/V_CUSTOM checks, to see whether the real coverage gap is the model skipping them or an id/matching problem.
-Don't run the size curve until this is explained.
+Yes to the proposed fix: experiment coverage from captured items, table matched without the catalog, capture_items always on. In the report, split coverage into: covered with the expected id, covered under another valid id (e.g. V_CUSTOM for V09), skipped with a reason, truly missing.
+Record two pipeline issues next to the batching one, no fixes yet: (1) model-written SQL drops the catalog, so code should qualify table names from the mapping; (2) the coverage rule demands an exact check id, so it should accept any valid check or reasoned skip on the column.
+Then rerun the pilot on epic and story.
