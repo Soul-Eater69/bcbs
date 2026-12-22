@@ -1,20 +1,60 @@
+Build a dependency-aware partitioning step for the STTM batch-size experiment.
+PLANNING ONLY: no generation, no API calls, no pipeline changes, no commits.
 
-1. Code now writes the simple checks
-The model used to write every check, including the ones that look the same for every mapping, and it often got them wrong or left them out. These now come from fixed code templates, filled with the real table, column and key names from the mapping:
-- V01: source and target tables exist
-- V02: target columns and data types match the mapping
-- V03: source and target row counts match (based on load type)
-- V04: key column is unique and never empty
-- V05: required columns are never empty
-- V16a: every source record made it into the target
-- V16b: every target record came from the source
-- V16c: values copied straight from the source match in the target
-In the last run, 495 checks came from templates and 83 from the model. The model now only writes checks for columns that are transformed (calculations, CASE logic, lookups, hashes, date formats, defaults).
+Input files: STTM inputs/
+  - Source to bronze/*
+  - Bronze to Silver/*   (jira_engagement, jira_theme, jira_story, jira_prodmod, jira_epic)
+  - Silver to Gold/*
+Parse each with the existing STTM parser.
 
-2. Follow-up changes are precise (new tool: get_published_items)
-When a user asks for a change, only the affected checks change, and everything else is kept exactly as it was. Before, a small request could rewrite unrelated checks (7 in one test); now it's 0.
+1. Profile every file:
+   - total rows; rows handled by code templates (direct/rename, keys,
+     required, system fields); LLM rows (rows with a transformation the LLM
+     writes checks for)
+   - business key columns, surrogate keys (e.g. hash_key), lookup/reference
+     rows (REFERENCE_ENTITY*, joins to other tables), excluded/deprecated rows
+     (no target, etc.)
 
-To make this work, the STTM agent has a new tool, get_published_items:
-- What it does: fetches checks from the last published version of the skill file, either a short summary (check IDs, types, columns) or specific checks by ID.
-- How it works: each published file has a JSON copy of its checks saved next to it in Blob storage. The tool finds the latest version for the conversation and reads just the checks the agent asks for from that JSON. It never re-reads the whole Markdown file.
-- Why: to change one check (e.g. "fix only the is_backlog check"), the agent pulls just that check, edits it, and code copies every other check over unchanged. Before, the agent tried to read the whole old file, which failed on large mappings.
+2. Build a dependency graph between rows. Row A depends on row B when:
+   - A's transformation references a column defined by B (parse with sqlglot;
+     e.g. criteriaTokens uses successCriteria + acceptanceCriteria; workName
+     uses workId)
+   - A uses a lookup/join that B defines (e.g. is_backlog uses sprintName via
+     the sprintsLatest → sprintId row)
+   - A is a hash/surrogate built from B's column (id = hash_key(key))
+   - A and B are parts of the same composite key
+   - A and B map the same target column (duplicates/conflicts)
+   If a transformation can't be parsed, or a reference is unclear, keep
+   those rows together (conservative) and flag it.
+
+3. Units and shared context:
+   - Connected groups of dependent LLM rows = atomic units; never split a unit.
+   - Shared context rows (business keys, surrogate key definition, lookup /
+     join definitions used by several units) go to EVERY batch that needs
+     them as read-only context. They don't count toward batch size and are
+     never generated twice.
+   - Template-only rows are not batched (code handles them) but stay in the run.
+
+4. Packing: for each size in [5, 10, 20, 40, 80, 160, all] (LLM rows per
+   batch), pack units into batches with first-fit decreasing, deterministic
+   (seeded, stable across repeats). A unit bigger than the size stays whole
+   in its own batch; flag it as oversized. Sizes ≥ a file's LLM-row count =
+   "all" for that file (don't duplicate).
+
+5. Validate every plan:
+   - each LLM row in exactly one batch
+   - no dependency edge crosses batches unless the needed row is included as context
+   - no row generated twice; context rows marked read-only
+
+6. Output, for review before anything runs:
+   - per file: profile table (total / template / LLM rows, keys, lookups, units,
+     largest unit)
+   - the dependency list per file (row → row, reason), plus flagged uncertain ones
+   - per file × size: batches with LLM rows, units, context rows, oversized flags
+   - partition plans saved as JSON (file, size, batch id, rows, context rows)
+     for the experiment runner
+   - measured output tokens per LLM row from existing run records, and the
+     estimated max LLM rows per call before truncation
+
+Stop after this and show me the profile table, the dependency lists for
+jira_epic and jira_engagement, and any flagged/oversized units.
