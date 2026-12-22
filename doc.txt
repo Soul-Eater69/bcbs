@@ -1,60 +1,57 @@
-Build a dependency-aware partitioning step for the STTM batch-size experiment.
-PLANNING ONLY: no generation, no API calls, no pipeline changes, no commits.
+Run a batch-size experiment for STTM generation, using the partition plans you
+just built (sttm-partition-plan\plans\). Don't change prompts, model, templates,
+validator or reviewer. No commits.
 
-Input files: STTM inputs/
-  - Source to bronze/*
-  - Bronze to Silver/*   (jira_engagement, jira_theme, jira_story, jira_prodmod, jira_epic)
-  - Silver to Gold/*
-Parse each with the existing STTM parser.
+Goal: find out whether splitting a file's LLM rows into smaller batches gives
+better results (fewer hallucinations, better coverage, more successful runs)
+than generating all LLM rows in one call, and what it costs.
 
-1. Profile every file:
-   - total rows; rows handled by code templates (direct/rename, keys,
-     required, system fields); LLM rows (rows with a transformation the LLM
-     writes checks for)
-   - business key columns, surrogate keys (e.g. hash_key), lookup/reference
-     rows (REFERENCE_ENTITY*, joins to other tables), excluded/deprecated rows
-     (no target, etc.)
+0. Planner updates first:
+   - Count lookup-sourced rows as LLM rows (the LLM writes their lookup checks,
+     V08/V10). Regenerate the plans and the profile counts.
+   - Keep shared rows (surrogate + key rows, join definitions) as read-only
+     context in every batch that needs them; they never count toward batch
+     size and are never generated twice.
 
-2. Build a dependency graph between rows. Row A depends on row B when:
-   - A's transformation references a column defined by B (parse with sqlglot;
-     e.g. criteriaTokens uses successCriteria + acceptanceCriteria; workName
-     uses workId)
-   - A uses a lookup/join that B defines (e.g. is_backlog uses sprintName via
-     the sprintsLatest → sprintId row)
-   - A is a hash/surrogate built from B's column (id = hash_key(key))
-   - A and B are parts of the same composite key
-   - A and B map the same target column (duplicates/conflicts)
-   If a transformation can't be parsed, or a reference is unclear, keep
-   those rows together (conservative) and flag it.
+1. Batching in the pipeline, behind a setting (default = all rows in one call,
+   so normal behaviour is unchanged):
+   - The generator is called once per batch from a saved partition plan.
+   - Each batch gets the full mapping context it needs: business keys,
+     decisions, its context rows, and cited lookup rows.
+   - Per-table checks are produced once, not per batch.
+   - Batch outputs are merged before validation: dedupe by item_id; record
+     conflicts (same item_id twice with different content; a column checked
+     in one batch and skipped in another).
+   - After merging, validation, repair, review and publish run exactly as now.
 
-3. Units and shared context:
-   - Connected groups of dependent LLM rows = atomic units; never split a unit.
-   - Shared context rows (business keys, surrogate key definition, lookup /
-     join definitions used by several units) go to EVERY batch that needs
-     them as read-only context. They don't count toward batch size and are
-     never generated twice.
-   - Template-only rows are not batched (code handles them) but stay in the run.
+2. Experiment scope:
+   - Files: the 5 Bronze→Silver files (engagement, theme, story, prodmod, epic).
+     Source→Bronze has no LLM rows; Silver→Gold is too small to matter.
+   - Sizes: [5, 10, all] LLM rows per batch.
+   - Repeats: 3 per file × size, using the same saved partition plan each time.
+   - Sequential, resumable; same API path as the batch script.
 
-4. Packing: for each size in [5, 10, 20, 40, 80, 160, all] (LLM rows per
-   batch), pack units into batches with first-fit decreasing, deterministic
-   (seeded, stable across repeats). A unit bigger than the size stays whole
-   in its own batch; flag it as oversized. Sizes ≥ a file's LLM-row count =
-   "all" for that file (don't duplicate).
+3. Metrics per run (from run records; no SQL execution):
+   - success: published or not; format or truncation failures
+   - BEFORE repair (on the merged first generation):
+     - first-pass valid rate: % of LLM items passing the validator with no repair
+     - hallucinations per 10 LLM items: unknown table/column, join not backed
+       by a mapping row, placeholders
+     - coverage: % of required checks present
+   - after repair: still-open reviewer findings per 10 LLM items
+   - cross-batch conflicts (count + item ids)
+   - cost: total input/output tokens, model calls, wall time
 
-5. Validate every plan:
-   - each LLM row in exactly one batch
-   - no dependency edge crosses batches unless the needed row is included as context
-   - no row generated twice; context rows marked read-only
+4. Report (Markdown + CSV):
+   - every metric by size (mean and min–max over repeats), overall and per file
+   - a recommended size with reasons, weighing success and hallucinations
+     first, then coverage, then cost
+   - anything that looks like a batching artefact (conflicts, missing context)
 
-6. Output, for review before anything runs:
-   - per file: profile table (total / template / LLM rows, keys, lookups, units,
-     largest unit)
-   - the dependency list per file (row → row, reason), plus flagged uncertain ones
-   - per file × size: batches with LLM rows, units, context rows, oversized flags
-   - partition plans saved as JSON (file, size, batch id, rows, context rows)
-     for the experiment runner
-   - measured output tokens per LLM row from existing run records, and the
-     estimated max LLM rows per call before truncation
+5. Run in stages; stop and report if something is broken:
+   a) Dry run: validate plans and settings without API calls.
+   b) Pilot: engagement and epic, sizes [5, all], 1 repeat each. Show me the
+      results and any merging or context problems, then wait for my confirmation.
+   c) After I confirm: the full run (5 files × 3 sizes × 3 repeats = 45 runs).
 
-Stop after this and show me the profile table, the dependency lists for
-jira_epic and jira_engagement, and any flagged/oversized units.
+Don't save tokens, credentials or secrets in any output.
