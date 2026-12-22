@@ -1,2 +1,35 @@
-Don't change conflict handling. Batching stays off by default; record the conflict and ownership-drift problems as known issues for if we ever enable it.
-Instead of the full 45 runs, run a confirmation: the 5 Bronze→Silver files × sizes [10, all] × 2 repeats (20 runs). Same metrics. In the report, add per file: LLM rows vs LLM items generated, and which required checks were missing, so we can see the coverage gap clearly.
+New experiment: find the maximum number of rows the generator handles well in ONE
+call. Planning, harness and debug settings only: no changes to prompts, model,
+validator, reviewer or default behaviour. No commits.
+
+1. Debug-only settings (off by default):
+   - templates_off: send every mapping row to the generator, including rows that
+     templates normally cover.
+   - row_slice: generate from a subset of a file's rows, given as a saved slice.
+
+2. Slices:
+   - Sizes (rows sent to the model in one call): 10, 20, 40, 60, 80, 120, 160, 240, 300.
+   - Use the partition planner so related rows stay together (keys, join rows,
+     lookups, dependent columns). Slices may slightly exceed the target size to
+     keep a unit whole; record the actual size.
+   - Sources: ays_incidents (307) and jira_neo4j (248) for all sizes; for sizes
+     up to 80, also slices from epic and story so transformed columns are included.
+   - Save slices so every repeat uses the same input.
+
+3. Runs: each slice × 2 repeats, sequential, resumable, same API path as before.
+   Run a dry run first, then sizes 10, 80 and 300 only as a pilot and show me
+   the results before the rest.
+
+4. Metrics per run (from run records; no SQL execution):
+   - success; truncation / format failures
+   - first-pass valid rate; hallucinations per 10 items; coverage before repair
+   - open reviewer findings per 10 items after repair
+   - output tokens, input tokens, model calls, wall time
+
+5. Report (Markdown + CSV + a PNG chart):
+   - each metric plotted against actual rows per call (one line per source file)
+   - the size where quality starts to fall (coverage drop or hallucination rise
+     beyond the 10-row level) and the hard limit (first truncation)
+   - a recommended maximum rows per call, with reasons
+
+Don't save tokens, credentials or secrets in any output.
