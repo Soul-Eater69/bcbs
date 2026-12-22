@@ -1,4 +1,58 @@
-Keep it simple: just the size sweep, no diagnosis.
-Sizes: 10, 20, 40, 60, 80 rows. Run every Bronze→Silver file at every size it has enough rows for (epic, story, prodmod up to 80; theme and engagement up to their size), templates_off, 2 repeats.
-Report one table and one chart: each metric (success, coverage, hallucinations/10, truncation, output tokens, time) averaged across files at each size, plus one line per file on the chart.
-Recommend the largest size before quality drops.
+I need a complete, evidence-level breakdown of the rows-per-call sweep (exp-sweep,
+42 runs) so we can decide on one partition size. Work from the saved run records
+and captured items first; don't change prompts, model, validator, reviewer or
+pipeline code. No commits.
+
+1. Per-run table (runs.csv)
+   file, size, actual rows, repeat, success, failure stage and reason
+   (e.g. invalid_structured_output, invalid_items, needs_clarification,
+   tool_budget, HTTP error), repair attempted (y/n), repair outcome, model calls,
+   input/output tokens, wall time.
+
+2. Failures (failures.md + failures.csv)
+   For every failed run: the stage it failed at, the error text (trimmed, no
+   secrets), which items or fields triggered it, and whether repair ran and
+   why it didn't recover. Group failures by reason and by size.
+
+3. Hallucinations (hallucinations.csv): one line per instance
+   run, size, item_id, check id, type (unknown table, unknown column, join not
+   backed by a mapping row, placeholder, other), the offending name/text, the
+   mapping row it was meant for, that row's transformation category, the row's
+   position in the slice (index / total), fixed by repair (y/n), flagged by the
+   reviewer (y/n).
+   Verify the detector first: confirm that table names missing the catalog or
+   schema are NOT counted as hallucinations; report how many would change if
+   they were.
+
+4. Coverage (coverage.csv): one line per required check per run
+   state (expected id / other valid id / skipped with reason / missing),
+   the row's transformation category, position in the slice, and the skip
+   reason text if skipped.
+   Transformation categories: direct/rename, cast/format, case-when,
+   regex/string function, custom function (token_count, format_rich_text,
+   hash_key...), lookup/join, computed/concat, system field.
+
+5. Summary (analysis-data.md), facts only, each with counts:
+   - every metric by size, three ways: (a) all files, (b) only files present at
+     every size up to 40 (fixed set), (c) epic + story + prodmod at all sizes,
+     so changes in file mix don't skew the curve
+   - every metric by size for transformed rows only (excluding direct/rename),
+     since normal runs only send transformed rows to the model
+   - hallucinations and missing checks by transformation category and by
+     position in the slice (first/middle/last third): does quality fall later
+     in long outputs?
+   - repeat variance: for each file × size, the spread between repeats
+   - failure reasons by size
+   - top 10 most frequent hallucinated names and top 10 most frequently missing checks
+   - comparison with exp-confirm (templates on, sizes 10 and all): same
+     metrics, to show how the real mode compares
+
+6. Charts (PNG): success, coverage, hallucinations/10, failures by reason, each
+   against size, with the three file-set lines; plus hallucinations by position
+   in slice.
+
+7. If any size has fewer than 4 successful runs, list it and estimate how many
+   extra runs would be needed for a stable figure. Don't run them; ask me first.
+
+Put everything in files\exp-sweep-analysis\. Don't save tokens, credentials or
+secrets in any output.
