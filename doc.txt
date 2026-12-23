@@ -1,20 +1,41 @@
-For each of the 7 size-related failed runs (exclude the storage timeout),
-from the saved run records, report:
+Redo the rows-per-call experiment properly. Previous rounds lacked evidence and
+had counting bugs. Debug/experiment settings only; default behaviour, prompts and
+model unchanged. No commits. Don't save tokens or secrets in any output.
 
-1. Before repair: every invalid item, with item id, check id, column, and the
-   exact validation rule it broke and the message.
-2. The repair: which items it was asked to fix, and what it returned for each
-   (fixed / cannot_fix / not returned).
-3. After repair: every item still invalid, with rule and message, marked as
-   - still broken (same item, same rule as before)
-   - newly broken (was valid before, invalid after repair)
-   - different rule (same item, new problem)
-4. For invalid_structured_output: what was malformed (missing field, bad type,
-   unparseable text, cut off), and the output length.
-5. For invalid_recheck: what the re-check step returned and why it was rejected.
-6. A summary table across all 7 runs: counts by rule broken and by
-   still/newly/different.
-7. Whether each run would have published if the still-invalid items were
-   dropped and recorded as warnings.
+A. Fix measurement (experiment mode only)
+1. Required-check matching (pipeline and report): compare tables without catalog/schema prefix.
+2. Coverage: a column is covered by any valid check or a skip with a reason; record expected-id as detail.
+3. Hallucination detector: check joins against mapping source tables and join rows;
+   placeholders are their own category, not hallucinations.
+4. No fail-fast: run every stage even after a failure; record where it would have failed.
+5. No upload: write the skill file locally.
 
-No reruns, no code changes. Don't save tokens or secrets in any output.
+B. Capture per run (debug record)
+- Setup: slice row ids, transformation category per row, model/deployment, temperature,
+  prompt version hash, code commit.
+- Every model call: stage, full raw response, parsed result, finish_reason,
+  tokens in/out, latency, errors.
+- All generated items: id, check type, table, columns, SQL, skip reason.
+- Validation issues before and after repair: rule, item, message, blocking/warning.
+- Repair: requested ids; per item fixed/cannot_fix with reason; changed content.
+- After repair: each issue marked still broken / newly broken / different rule.
+- Reviewer findings and raw re-check output.
+- Outcome: would publish (y/n) and exact blocking reasons.
+
+C. Runs
+- Files: epic, story, prodmod. Sizes: 10, 20, 30, 40, 60, 80. 5 repeats. Saved slices,
+  shuffled run order. templates_off.
+- Control: normal mode on the full files, 5 repeats each.
+- First do 2 smoke runs (epic 10, epic 80) and show me one complete debug record
+  so I can confirm every field is captured. Wait for my go-ahead before the rest.
+
+D. Report (Markdown + CSV + charts)
+- Per-item error rate by size (main result), and by position in the output.
+- Run success and would-publish-if-invalid-items-dropped, by size and file.
+- Failures by stage and rule, by size and file.
+- Repair effectiveness vs number of issues.
+- finish_reason / truncation; output length vs limit.
+- Hallucinations by type with names; coverage states.
+- Spread between repeats.
+- Decision: the largest size with publish rate >= 95% and per-item error rate no more
+  than 2 points above the 10-row level. Show the evidence.
