@@ -1,83 +1,16 @@
-Redo the rows-per-call experiment properly. Previous rounds lacked evidence and
-had counting bugs. Debug/experiment settings only; default behaviour, prompts and
-model unchanged. No commits. Don't save tokens, credentials or secrets in any output.
+Trim the running sweep. Keep every run already completed; don't rerun or delete any.
 
-Goal: find the largest number of mapping rows the generator can handle in ONE call
-with reliable quality, and explain exactly why runs fail when they do.
+New targets per file (epic, story, prodmod):
+- sizes 20, 30, 40: 5 repeats
+- sizes 10, 60, 80: 3 repeats
+- drop the control runs (templates on, full files)
 
-A. Fix measurement first (experiment mode only)
-1. Required-check matching, in both the pipeline and the report: compare table
-   names without the catalog/schema prefix.
-2. Coverage: a column counts as covered by any valid check or a skip with a
-   reason. Record "covered with the expected check id" as a separate detail.
-3. Hallucination detector: check joins against the mapping's source tables and
-   join rows. Count placeholders as their own category, never as hallucinations.
-4. No fail-fast: run every stage (validation, repair, review, re-check) even
-   after a failure, and record where the run would have failed.
-5. No upload: write the skill file locally, so storage errors can't fail runs.
+If a cell already has more completed runs than its new target, keep them all and
+include them in the report. Only schedule runs still needed to reach each target,
+in shuffled order.
 
-B. Capture per run (debug record)
-- Setup: slice row ids, transformation category per row (direct/rename,
-  cast/format, case-when, regex/string function, custom function, lookup/join,
-  computed/concat, system field), model/deployment, temperature, prompt version
-  hash, code commit.
-- Every model call: stage, full raw response, parsed result, finish_reason,
-  tokens in/out, latency, errors.
-- All generated items: item id, check type, table, columns, SQL, skip reason,
-  position in the output.
-- Validation issues before and after repair: rule, item, message,
-  blocking/warning.
-- Repair: requested item ids; per item fixed / cannot_fix with reason; the
-  changed content.
-- After repair: each issue marked still broken / newly broken / different rule.
-- Reviewer: full findings and raw re-check output.
-- Outcome: would publish (y/n) and the exact blocking reasons.
+Everything else stays the same: metrics, capture, decision rule and report.
+In the report, note the repeat count per size.
 
-C. Runs
-- Files: epic, story, prodmod (the same three files at every size).
-- Sizes: 10, 20, 30, 40, 60, 80 rows per call (planner keeps related rows
-  together; record the actual size).
-- 5 repeats per file × size, templates_off, using saved slices so every repeat
-  gets the same input. Shuffle the run order.
-- Control: normal mode (templates on) on the full epic, story and prodmod
-  files, 5 repeats each.
-- Expected: about 105 runs, roughly 2.5 hours. Sequential and resumable.
-  Report progress every 20 runs.
-- First do 2 smoke runs (epic 10 and epic 80) and show me one complete debug
-  record so I can confirm every field is captured. Wait for my go-ahead before
-  the rest.
-
-D. Metric definitions (use exactly these)
-- Publish rate: runs that would publish / total runs, per size.
-- Per-item error rate: items with at least one blocking validation issue or a
-  real hallucination (unknown table/column, unbacked join) / total items
-  written. Missing checks and placeholders are NOT item errors; report them
-  separately. Compute it on the first generation (model quality) AND after
-  repair (what users get).
-- Coverage: rows with a valid check or a reasoned skip / rows in the slice.
-- Hallucinations per 10 items: real ones only; placeholders separate.
-- Error by position: per-item error rate in the first, middle and last third
-  of the output.
-- Repair effectiveness: issues fixed / issues sent to repair.
-- Would publish if invalid items dropped: y/n per run.
-- Truncation: finish_reason = length.
-- Cost: input/output tokens, model calls, wall time.
-Report each with mean and min–max across repeats.
-
-E. Report (Markdown + CSV + PNG charts) in files\exp-rows-v2\
-- Per-item error rate by size (the main result), before and after repair,
-  and by position in the output.
-- Publish rate and would-publish-if-invalid-items-dropped, by size and file.
-- Failures by stage and rule, by size and file, with counts.
-- Repair effectiveness against number of issues sent.
-- finish_reason / truncation; output length against the output limit.
-- Hallucinations by type with the actual names; placeholders by column.
-- Coverage states (expected id / other valid id / reasoned skip / missing) by
-  size and transformation category.
-- Spread between repeats for every metric.
-- Control vs templates_off comparison.
-- Decision: the largest size with publish rate >= 95% AND per-item error rate
-  (first generation) no more than 2 points above the 10-row level. Show the
-  evidence, and say which of these explains any drop: per-item quality falling,
-  the "one bad item fails the run" rule, errors late in long outputs, or
-  truncation.
+Tell me the new total, how many are done, how many remain, and the ETA.
+If auth fails (401/403), pause and tell me instead of continuing.
