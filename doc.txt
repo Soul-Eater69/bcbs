@@ -1,1 +1,20 @@
-Yes. Add the debug-only capture of skip reason text and joins, then use it in these runs: epic size 10 repeat 1, plus 3 more repeats for epic, story and prodmod at 20 and 40 (19 runs total). Then regenerate the analysis with skip reasons and join hallucinations included.
+For each of the 7 size-related failed runs (exclude the storage timeout),
+from the saved run records, report:
+
+1. Before repair: every invalid item, with item id, check id, column, and the
+   exact validation rule it broke and the message.
+2. The repair: which items it was asked to fix, and what it returned for each
+   (fixed / cannot_fix / not returned).
+3. After repair: every item still invalid, with rule and message, marked as
+   - still broken (same item, same rule as before)
+   - newly broken (was valid before, invalid after repair)
+   - different rule (same item, new problem)
+4. For invalid_structured_output: what was malformed (missing field, bad type,
+   unparseable text, cut off), and the output length.
+5. For invalid_recheck: what the re-check step returned and why it was rejected.
+6. A summary table across all 7 runs: counts by rule broken and by
+   still/newly/different.
+7. Whether each run would have published if the still-invalid items were
+   dropped and recorded as warnings.
+
+No reruns, no code changes. Don't save tokens or secrets in any output.
