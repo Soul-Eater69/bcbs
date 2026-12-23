@@ -1,1 +1,34 @@
-From final_setup_audit, list which runs used which temperature and which prompt version (by file, size, repeat), what the two values are, and when the switch happened. Recompute publish rate, coverage and first-generation item error by size separately for each group.
+Grade the depth/quality of the generated checks from exp-rows-v2, using the saved
+items and locally written skill files. No reruns of the pipeline, no code changes
+to the pipeline, no commits. Don't save tokens or secrets in any output.
+
+1. Sample
+   - From published runs only, take every check for these rows in every run where
+     they appear (same rows across sizes, so sizes are compared on the same work):
+     pick 15 transformed rows (mix of custom function, regex/string, cast/format,
+     case-when, lookup/join, computed/concat) and 5 direct/rename rows from epic,
+     story and prodmod that are present at sizes 20, 40, 60 and 80.
+   - List the chosen rows and why.
+
+2. Automatic signals (every check in the sample, and also across all checks per size)
+   - uses_transformation: SQL contains the row's actual transformation logic
+     (its function, regex, CASE, cast, join), not just the target column
+   - right_source: SQL reads the source column(s) named in the mapping row
+   - right_key: source and target joined on the business key
+   - specific_pass_condition: compares values (e.g. recomputed = target),
+     not only null/count/existence tests
+   - shallow: only null, count, distinct or existence tests
+   Report % per signal by size and by transformation category.
+
+3. Rubric grade (sample only)
+   For each check, score 0/1/2 on: tests the transformation; correct columns;
+   correct key/join; specific pass condition; would catch a real wrong value.
+   Total 0–10. Grade one check at a time, with only that check and its mapping
+   row in view, so long runs don't tire the grader. Show 3 example checks per
+   score band (high / medium / low) with SQL, so I can spot-check the grading.
+
+4. Report (files\exp-rows-v2\check-depth.md + CSV)
+   - mean rubric score and % shallow by size (20, 40, 60, 80)
+   - the same row's check at 20 vs 60 vs 80, side by side for 5 rows
+   - whether depth drops with size, and from which size
+   - which transformation categories are most often shallow
