@@ -1,16 +1,60 @@
-Trim the running sweep. Keep every run already completed; don't rerun or delete any.
+Final analysis of exp-rows-v2 (72 size-sweep runs + 3 controls). Work only from
+the saved records: no reruns, no code changes, no commits. Don't save tokens,
+credentials or secrets in any output. Answer every question below with counts,
+and say "not in the records" where data is missing; don't infer.
 
-New targets per file (epic, story, prodmod):
-- sizes 20, 30, 40: 5 repeats
-- sizes 10, 60, 80: 3 repeats
-- drop the control runs (templates on, full files)
+1. Results by size (10, 20, 30, 40, 60, 80), per file and overall
+   - runs, published, publish rate
+   - per-item error rate on first generation and after repair (mean, min–max)
+   - coverage (expected id / other valid id / reasoned skip / missing)
+   - real hallucinations per 10 items; placeholders separately
+   - output tokens (mean and max), input tokens, model calls, wall time
+   - spread between repeats
 
-If a cell already has more completed runs than its new target, keep them all and
-include them in the report. Only schedule runs still needed to reach each target,
-in shuffled order.
+2. Failures: every non-published run
+   - file, size, repeat, stage, reason, exact blocking issues
+   - for the 5 invalid_structured_output runs: which call failed (generation,
+     repair, review, re-check), output length, and what was malformed (missing
+     field, bad type, unparseable, cut off) from the raw response
+   - for the 2 clarification runs: the question the agent asked, and whether it's
+     a genuine ambiguity in the mapping
+   - the "other execution failure": what it was
+   - the 2 "would publish if invalid items dropped": which items and rules
+   - do failures cluster by size or by file?
 
-Everything else stays the same: metrics, capture, decision rule and report.
-In the report, note the repeat count per size.
+3. Item errors
+   - every first-generation item error: rule broken, check type, column,
+     transformation category, position in output
+   - counts by rule, by transformation category and by size
+   - does the error rate rise in the last third of long outputs?
 
-Tell me the new total, how many are done, how many remain, and the ETA.
-If auth fails (401/403), pause and tell me instead of continuing.
+4. Repair and review
+   - issues sent to repair, fixed, cannot_fix, newly broken, by size
+   - reviewer findings per 10 items, by size; fixed by review repair
+   - re-check results
+
+5. Hallucinations and placeholders
+   - every real hallucination with the name, file and size
+   - placeholders by column, and whether those columns have unclear logic in
+     the mapping
+
+6. Truncation
+   - why finish_reason is missing in all 500 calls (where it is lost in the code
+     path), and the largest output tokens against the output limit
+
+7. Controls (3 normal-mode runs)
+   - same metrics, compared with templates_off at similar sizes
+
+8. Measurement check
+   - confirm the table-name, coverage and join-detector fixes were active in
+     every run, and that no run was counted wrongly
+
+9. Decision
+   - the largest size passing the rule (publish rate >= 95% and first-generation
+     item error no more than 2 points above the 10-row level), with evidence
+   - for each failure type: is it size-related, file-related, or a category
+     problem (format, strict "one bad item fails" rule, ambiguous mapping)?
+   - confidence: what the sample size supports and doesn't
+
+Write it all to files\exp-rows-v2\final-analysis.md with the tables and CSVs, and
+show me the summary.
