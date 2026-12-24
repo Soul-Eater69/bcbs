@@ -1,12 +1,9 @@
-Recompute exp-rows-v2 results using exactly 9 runs per size, from saved records
-only (no reruns, no pipeline changes, no commits).
-
-- For sizes 20, 30 and 40, keep repeats 1, 2 and 3 of each file (epic, story,
-  prodmod) and drop repeats 4 and 5. Sizes 10, 60 and 80 stay as they are.
-- Recompute per size: runs published, rows covered (first pass), checks wrong
-  (first pass, errors/items), output tokens (mean), failure reasons, and the
-  check-depth score and % shallow on the same 20 sample rows.
-- Show the 9-run table next to the current (15-run) numbers for 20, 30 and 40,
-  and say whether any conclusion changes.
-
-Don't save tokens or secrets in any output.
+From the code and config only (no runs, no changes), list every limit that applies
+to one STTM request, with file and line:
+- max output tokens per model call (generator, repair, reviewer, re-check, agent/supervisor)
+- the deployed model and its context window (max input tokens)
+- max model calls in the generator pipeline, and any cap on agent/supervisor calls
+- tool budget for the deep agent (max tool calls), and the LangGraph recursion_limit
+- any total token or cost budget per request
+- timeouts per call and per request
+Say "not set" where there is no limit.
