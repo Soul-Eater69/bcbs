@@ -1,9 +1,8 @@
-From the code and config only (no runs, no changes), list every limit that applies
-to one STTM request, with file and line:
-- max output tokens per model call (generator, repair, reviewer, re-check, agent/supervisor)
-- the deployed model and its context window (max input tokens)
-- max model calls in the generator pipeline, and any cap on agent/supervisor calls
-- tool budget for the deep agent (max tool calls), and the LangGraph recursion_limit
-- any total token or cost budget per request
-- timeouts per call and per request
-Say "not set" where there is no limit.
+From the exp-rows-v2 and normal-mode run records (no reruns, no code changes):
+for every run, compute after item repair:
+- checks still invalid (count and % of checks)
+- coverage if those checks were dropped
+  (rows with a valid check or reasoned skip / rows)
+- whether any table-level, key or join check was among the invalid ones
+Show the distribution (min, median, 90th and 95th percentile, max) and which
+runs would fail at coverage floors of 80%, 85%, 90% and 95%.
