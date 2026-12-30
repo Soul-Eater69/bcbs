@@ -1,14 +1,15 @@
-Option 1: proceed without finish_reason. Record it as unavailable, and add two substitute
-flags per generator call:
-- cut_off: output tokens >= 98% of the 20k cap, OR the JSON did not parse completely
-- stopped_early: JSON parsed fine but mapping rows are missing, and output is under the cap
+Do not start the batch. Explain why the pilot generator returned only 2 checks for 95 rows
+(1,406 output tokens), when exp-rows-v2 at 80 rows returned ~13k tokens.
 
-Before the batch, explain the pilot's 9.47% row coverage:
-1. How many mapping rows were there, and how many check items did the generator return
-   (first pass and final)?
-2. For 5 rows counted as NOT covered, show the row, and any item that mentions that column.
-   Is the column really unchecked, or did the coverage matcher miss it (column name
-   mismatch, Gold naming, row id not matched, catalog/schema mismatch)?
-3. Was the generator output complete JSON? Output tokens of the generator call?
-4. List the 37 invalid checks grouped by rule broken.
-Fix the matcher if it is wrong, recompute the pilot, and show me before running the batch.
+From the saved pilot record only (no model calls):
+1. Show the exact system and user prompt sent to the generator. Does it still say that
+   direct/rename V16c or V01–V05 are handled by code templates, even though templates are OFF?
+2. Compare it with the prompt exp-rows-v2 used in templates_off mode. List every difference
+   (layer-specific text, template-ownership text, row list, instructions).
+3. Show the raw generator response. Did the model say why it stopped (e.g. "remaining columns
+   are handled by templates")?
+4. Were reasoning tokens counted against the 20k output limit? Show reasoning vs answer tokens.
+5. Rows 3–6 are direct Silver->Gold copies. Did the prompt mark them as template-owned?
+
+If templates-off is not fully applied for silver_to_gold, fix it so the generator is told to
+write checks for every row, matching exp-rows-v2. Rerun only the pilot and show the summary.
