@@ -1,4 +1,8 @@
-From saved templates-on records only: for every model row in bronze_to_silver that ended
-"missing" after repair, show file, run, column, transform type, the final check SQL, the
-validation rule it broke (first pass and after repair), and what repair changed. Group by
-rule broken. Also show the 8 rows with no check at all: transform type and run.
+Fix two validator false positives. Do not commit. Do not rerun the model.
+1. Placeholder rule (item_validation.py): do not flag text inside string literals, and do not
+   treat Spark type names (array<...>, map<...>, struct<...>) as placeholders.
+2. Invented-join detector: resolve column aliases (e.g. key AS business_key) before deciding
+   if a join is on the mapped business key.
+Add unit tests for both, using the sprintsLatest SQL and the business_key alias SQL.
+Then re-run ONLY the validator and coverage on the saved templates-on items (no model calls)
+and show the new per-run model-row coverage next to the old numbers.
