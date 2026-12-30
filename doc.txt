@@ -1,7 +1,60 @@
-Proceed with the 18-run batch as planned. Add these per-run metrics to results.csv and rows.csv:
-- rows_silently_omitted: rows with neither a check nor a reasoned skip in the first-pass output
-- first-pass counts: checks, skips, assumptions, questions
-- for each omitted row, its transform type (direct, rename, cast, regex, custom, lookup)
-Keep recording finish_reason as unavailable with the cut_off / stopped_early flags.
-Token counts are estimates; label them as estimated in the summary.
-Do not stop the batch on a failed run. Do not interpret the results.
+From saved records only. No new model calls, no reruns, no commits. Report data; do not interpret.
+
+A. Why the single call stops early
+1. Diff the generator system + user prompt of exp-rows-v2 run epic__80__r1 against each
+   large-file bronze_to_silver jira_epic run. Show every difference: how rows are listed
+   (explicit row ids, "owned rows" checklist, coverage instruction), row order, context rows,
+   layer text, template text, output schema, reasoning effort, max tokens.
+2. Same diff for one silver_to_gold run vs epic__80__r1.
+3. For every run: generator output tokens (estimated) and number of checks, next to
+   exp-rows-v2 at 60 and 80 rows for the same file. Explain why 80 rows gave ~13k tokens
+   and ~70 checks, but 88 rows now gives ~1.4k tokens and ~15 checks.
+4. Did any generator response claim all rows were covered, or say why it stopped?
+
+B. Which rows get dropped
+5. For each run: position of silently omitted rows in the mapping (row index). Are they
+   at the end, the start, or spread out? Give first and last covered row index.
+6. Omitted rows by transform type and by layer (counts and %).
+7. Do the same rows get dropped in all 3 repeats of a file? Overlap count per file.
+8. Are direct rows dropped more when they are key, audit, or lookup columns? Split direct
+   rows into plain copy, rename, lookup-sourced, key, audit.
+9. Silver to Gold only: how many rows come from lookup tables (sprint, release, etc.) and
+   what happened to them (check, skip with reason, omitted)?
+
+C. What repair and review did
+10. Per run: checks added by item repair for missing rows (missing_check items), checks
+    fixed, checks removed. Coverage gained by repair.
+11. Per run: reviewer findings, findings per 10 checks, fixed, still open, by finding type.
+12. Re-check results per run: statuses returned vs findings sent.
+
+D. Failed runs
+13. For the 4 failed runs: stage, exact error, raw model output at that stage, whether a
+    retry happened, and what was saved.
+14. For the 2 re-check failures: what the model returned vs what the schema required
+    (missing statuses? extra findings?).
+15. For the 2 invalid GeneratorOutput failures: what was invalid (truncated, wrong field,
+    wrong type)? Output tokens of that call.
+
+E. Metric checks
+16. Fix the assumptions and questions counters (all 0, but the pilot had 8 and 3).
+    Recompute and show per run.
+17. Is the pilot one of the 3 epic silver_to_gold runs, or extra? List run ids per file.
+18. Confirm the corrected join detector (s.key = t.key allowed) and corrected catalog
+    matching were used for every run.
+19. Hallucinations per run: list each with kind (unknown table, unknown column, invented join)
+    and the check id.
+20. Shallow checks per run: list each with kind (no-op, join-only, null-only) and transform type.
+21. Depth scores: who scored them (code or LLM), and the score distribution per file.
+
+F. Cost and time
+22. Per run: model calls by step, estimated input/output tokens by step, latency by step,
+    wall time. Max single-call latency per file.
+23. Is real provider token usage available anywhere (gateway response, headers, logs)?
+    If not, say so.
+
+G. Variance
+24. Per file: min, mean, max across the 3 runs for first-pass coverage, after-repair
+    coverage, silently omitted rows, checks, invalid checks.
+
+Save all tables as CSVs in the results folder and a short answers.md with one section per
+question. No interpretation.
