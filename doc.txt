@@ -1,6 +1,4 @@
-From saved records only:
-1. Silver to Gold: for each model row not covered by a check, show the skip reason. Group by
-   reason (e.g. lookup join key missing, custom function undefined, other).
-2. Confirm the definitions: does "model-row coverage" count only checks, or checks + reasoned
-   skips? Does "coverage all rows" include skips?
-3. Report depth and % shallow for model-written checks only, per file.
+Model-row coverage for silver_to_gold epic shows ~30%, but it has 9 model rows with
+6 reasoned skips per run plus checks, which should be near 100% if skips count.
+Recompute model-row coverage per file and per run from rows.csv, showing for each model row:
+owner, check / skip / missing. Explain the mismatch and fix the summary if the formula is wrong.
