@@ -1,8 +1,16 @@
-From the exp-rows-v2 and normal-mode run records (no reruns, no code changes):
-for every run, compute after item repair:
-- checks still invalid (count and % of checks)
-- coverage if those checks were dropped
-  (rows with a valid check or reasoned skip / rows)
-- whether any table-level, key or join check was among the invalid ones
-Show the distribution (min, median, 90th and 95th percentile, max) and which
-runs would fail at coverage floors of 80%, 85%, 90% and 95%.
+Read the code only. Do not run anything, do not commit, do not change files.
+
+1. Where does the STTM pipeline decide a mapping is unsupported? Find any layer
+   detection or allow-list (bronze_to_silver, silver_to_gold, source_to_bronze, etc.)
+   and show the exact code path that rejects or mishandles Source→Bronze.
+2. List every check ID (V01–V16 and sub-IDs) and every code template, and for each
+   say whether it needs the SOURCE table (joins, compares, counts against source)
+   or only the TARGET table.
+3. Where are source and target table names built (catalog.schema.table)? What
+   happens when the source is not a Databricks table (e.g. SQL Server, Neo4j)?
+4. In the generator prompt and the validator, what assumes the source is queryable
+   in Databricks?
+5. Propose the smallest change to support Source→Bronze as target-only validation:
+   a "source_queryable" flag in shared decisions, which templates/checks to skip,
+   which target-only checks to keep, and the validator rule that rejects source
+   references when the flag is false. List files and functions to change; no code yet.
