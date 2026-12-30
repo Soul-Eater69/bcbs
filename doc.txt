@@ -1,4 +1,4 @@
-Model-row coverage for silver_to_gold epic shows ~30%, but it has 9 model rows with
-6 reasoned skips per run plus checks, which should be near 100% if skips count.
-Recompute model-row coverage per file and per run from rows.csv, showing for each model row:
-owner, check / skip / missing. Explain the mismatch and fix the summary if the formula is wrong.
+From saved templates-on records only: for every model row in bronze_to_silver that ended
+"missing" after repair, show file, run, column, transform type, the final check SQL, the
+validation rule it broke (first pass and after repair), and what repair changed. Group by
+rule broken. Also show the 8 rows with no check at all: transform type and run.
