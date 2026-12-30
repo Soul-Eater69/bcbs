@@ -1,60 +1,50 @@
-From saved records only. No new model calls, no reruns, no commits. Report data; do not interpret.
+Run the large-file experiment again with TEMPLATES ON (normal production mode).
+Do not commit. Do not change pipeline logic. Read the gateway token only from the env var;
+never print, log or save it. Use the session id I gave earlier.
 
-A. Why the single call stops early
-1. Diff the generator system + user prompt of exp-rows-v2 run epic__80__r1 against each
-   large-file bronze_to_silver jira_epic run. Show every difference: how rows are listed
-   (explicit row ids, "owned rows" checklist, coverage instruction), row order, context rows,
-   layer text, template text, output schema, reasoning effort, max tokens.
-2. Same diff for one silver_to_gold run vs epic__80__r1.
-3. For every run: generator output tokens (estimated) and number of checks, next to
-   exp-rows-v2 at 60 and 80 rows for the same file. Explain why 80 rows gave ~13k tokens
-   and ~70 checks, but 88 rows now gives ~1.4k tokens and ~15 checks.
-4. Did any generator response claim all rows were covered, or say why it stopped?
+Files (organised folders only, ignore root-level duplicates):
+- Silver to Gold: jira_epic, jira_story, jira_prodmod
+- Bronze to Silver: jira_epic, jira_story, jira_prodmod
 
-B. Which rows get dropped
-5. For each run: position of silently omitted rows in the mapping (row index). Are they
-   at the end, the start, or spread out? Give first and last covered row index.
-6. Omitted rows by transform type and by layer (counts and %).
-7. Do the same rows get dropped in all 3 repeats of a file? Overlap count per file.
-8. Are direct rows dropped more when they are key, audit, or lookup columns? Split direct
-   rows into plain copy, rename, lookup-sourced, key, audit.
-9. Silver to Gold only: how many rows come from lookup tables (sprint, release, etc.) and
-   what happened to them (check, skip with reason, omitted)?
+Runs: 3 per file (18). Same model, prompts, limits and pipeline as the templates-off batch:
+generate -> validate -> item repair -> render -> review -> review repair -> re-check.
+Do not stop the batch if a run fails; record it and continue.
 
-C. What repair and review did
-10. Per run: checks added by item repair for missing rows (missing_check items), checks
-    fixed, checks removed. Coverage gained by repair.
-11. Per run: reviewer findings, findings per 10 checks, fixed, still open, by finding type.
-12. Re-check results per run: statuses returned vs findings sent.
+New logging (logging only, no logic change):
+- Save the exact rendered system and user prompt for every model call.
+- Stamp the analyzer version/hash on every run.
 
-D. Failed runs
-13. For the 4 failed runs: stage, exact error, raw model output at that stage, whether a
-    retry happened, and what was saved.
-14. For the 2 re-check failures: what the model returned vs what the schema required
-    (missing statuses? extra findings?).
-15. For the 2 invalid GeneratorOutput failures: what was invalid (truncated, wrong field,
-    wrong type)? Output tokens of that call.
+Save per run (same as before): config.json, calls.jsonl, items_first_pass/after_repair/final
+.json, validation_errors.json, repair_ledger.json, reviewer_findings.json, recheck_results.json,
+skill.md + sidecar.json or failure.json, raw responses, rendered prompts.
 
-E. Metric checks
-16. Fix the assumptions and questions counters (all 0, but the pilot had 8 and 3).
-    Recompute and show per run.
-17. Is the pilot one of the 3 epic silver_to_gold runs, or extra? List run ids per file.
-18. Confirm the corrected join detector (s.key = t.key allowed) and corrected catalog
-    matching were used for every run.
-19. Hallucinations per run: list each with kind (unknown table, unknown column, invented join)
-    and the check id.
-20. Shallow checks per run: list each with kind (no-op, join-only, null-only) and transform type.
-21. Depth scores: who scored them (code or LLM), and the score distribution per file.
+For every item record whether it was written by a CODE TEMPLATE or by the MODEL.
 
-F. Cost and time
-22. Per run: model calls by step, estimated input/output tokens by step, latency by step,
-    wall time. Max single-call latency per file.
-23. Is real provider token usage available anywhere (gateway response, headers, logs)?
-    If not, say so.
+Metrics per run -> results.csv (same definitions as before; corrected join detector and
+catalog matching):
+- rows: total, template-covered, model rows
+- coverage: all rows and model rows only, first pass and after repair
+- silently omitted rows (model rows with no check and no skip), with transform type
+- first-pass counts: checks, skips, assumptions, questions
+- published + failure stage/reason
+- validation: invalid checks first pass, after repair, final; by rule broken;
+  dropped checks; split template vs model
+- hallucinations: count and kind (unknown table, unknown column, invented join), template vs model
+- quality: depth score (min/mean/max), % shallow and kind (no-op, join-only, null-only),
+  by transform type
+- review: findings, findings per 10 checks, resolved, open, fixed rate
+- repair: checks added/fixed/removed, coverage gained
+- cost/time: model calls by step, estimated tokens by step, latency by step, max latency,
+  any call over 60 s, wall time
 
-G. Variance
-24. Per file: min, mean, max across the 3 runs for first-pass coverage, after-repair
-    coverage, silently omitted rows, checks, invalid checks.
+Also save rows.csv (one row per mapping row per run: covered by template / model check /
+skip / omitted) and items.csv (one row per item per run, with all quality fields).
 
-Save all tables as CSVs in the results folder and a short answers.md with one section per
-question. No interpretation.
+summary.md:
+1. per-file means (3 runs), with min and max
+2. by transform type
+3. template-written vs model-written quality
+4. SIDE BY SIDE with the templates-off batch per file: coverage after repair, silently
+   omitted rows, invalid checks, hallucinations, depth, % shallow, max latency, published
+5. every failed run with stage and exact error
+Do not interpret; I will.
