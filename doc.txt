@@ -1,61 +1,14 @@
-Build AND run a "large-file, single-call" experiment. Do not commit. Back up the worktree first.
+Option 1: proceed without finish_reason. Record it as unavailable, and add two substitute
+flags per generator call:
+- cut_off: output tokens >= 98% of the 20k cap, OR the JSON did not parse completely
+- stopped_early: JSON parsed fine but mapping rows are missing, and output is under the cap
 
-Secrets: read the gateway token only from the environment variable I set. Never print it,
-log it, or write it to any file, config or result. The session id I give you in this chat
-may be used for the runs; do not write it into code or committed files.
-
-Goal: check whether ONE generator call handles long STTMs well, with no partitioning.
-
-Files (organised folders only, ignore the 3 root-level duplicates):
-- Silver to Gold: jira_epic, jira_story, jira_prodmod
-- Bronze to Silver: jira_epic, jira_story, jira_prodmod
-
-Step 0 (code only, no LLM): per file save data rows, template-covered rows and model rows
-left with templates ON -> model_rows.csv.
-
-Step 1: logging (fix before any run)
-- finish_reason for every model call (it was empty before).
-- Per call: step name, latency, input and output tokens, finish_reason, retry count, error.
-- Flag calls over 60 s and calls at the 20k output cap.
-
-Step 2: pilot
-- 1 run on Silver to Gold jira_epic. Check that every output file below is written and
-  the metrics compute. Fix anything broken, then continue. Show me the pilot summary.
-
-Step 3: full runs
-- Templates OFF, all rows in one generator call, then today's pipeline:
-  validate -> item repair -> render -> review -> review repair -> re-check.
-- Same model, prompts and limits as exp-rows-v2. No partitioning, no gap-fill.
-- 3 runs per file, 18 in total. Do not stop the batch if one run fails; record it and continue.
-
-Save per run (one folder each):
-- config.json (model, limits, file, layer, run id; no secrets)
-- calls.jsonl (one line per model call with the fields from Step 1)
-- items_first_pass.json, items_after_repair.json, items_final.json
-- validation_errors.json (rule broken, item id, message), before and after repair
-- repair_ledger.json (what each repair changed, added, removed)
-- reviewer_findings.json and recheck_results.json (finding, item id, fixed or open)
-- skill.md and sidecar.json as published, or failure.json with stage and reason
-- raw model responses for each call
-
-Save across runs:
-- items.csv: one row per check item per run: file, run, item_id, check_id, column,
-  row_id, valid (y/n), invalid reason, dropped (y/n), shallow (y/n) + kind
-  (no-op, join-only, null-only), depth score, hallucination (y/n) + kind
-  (unknown table, unknown column, invented join), reviewer finding open (y/n)
-- rows.csv: one row per mapping row per run: file, run, row_id, column, transform type
-  (direct, rename, cast, regex, custom function, other), covered first pass,
-  covered after repair, missing reason
-- results.csv: per run: file, layer, rows, published + failure reason, first-pass
-  coverage, coverage after repair, rows missing, checks invalid/dropped, real
-  hallucinations, depth score, % shallow, reviewer findings per 10 checks, fixed rate,
-  output tokens per call, cut off (y/n), max latency, any call over 60 s,
-  total model calls, total tokens, wall time
-- summary.md: table per file (mean of 3 runs), table by transform type, and a list of
-  every failed run with stage and reason
-
-Use the same definitions as exp-rows-v2 for hallucination, shallow and depth, including
-the corrected catalog matching. Do NOT count the normal source-to-target key join
-(s.key = t.key) as an invented join.
-
-Do not interpret the results; I will.
+Before the batch, explain the pilot's 9.47% row coverage:
+1. How many mapping rows were there, and how many check items did the generator return
+   (first pass and final)?
+2. For 5 rows counted as NOT covered, show the row, and any item that mentions that column.
+   Is the column really unchecked, or did the coverage matcher miss it (column name
+   mismatch, Gold naming, row id not matched, catalog/schema mismatch)?
+3. Was the generator output complete JSON? Output tokens of the generator call?
+4. List the 37 invalid checks grouped by rule broken.
+Fix the matcher if it is wrong, recompute the pilot, and show me before running the batch.
