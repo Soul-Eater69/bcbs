@@ -1,15 +1,7 @@
-Do not start the batch. Explain why the pilot generator returned only 2 checks for 95 rows
-(1,406 output tokens), when exp-rows-v2 at 80 rows returned ~13k tokens.
-
-From the saved pilot record only (no model calls):
-1. Show the exact system and user prompt sent to the generator. Does it still say that
-   direct/rename V16c or V01–V05 are handled by code templates, even though templates are OFF?
-2. Compare it with the prompt exp-rows-v2 used in templates_off mode. List every difference
-   (layer-specific text, template-ownership text, row list, instructions).
-3. Show the raw generator response. Did the model say why it stopped (e.g. "remaining columns
-   are handled by templates")?
-4. Were reasoning tokens counted against the 20k output limit? Show reasoning vs answer tokens.
-5. Rows 3–6 are direct Silver->Gold copies. Did the prompt mark them as template-owned?
-
-If templates-off is not fully applied for silver_to_gold, fix it so the generator is told to
-write checks for every row, matching exp-rows-v2. Rerun only the pilot and show the summary.
+Proceed with the 18-run batch as planned. Add these per-run metrics to results.csv and rows.csv:
+- rows_silently_omitted: rows with neither a check nor a reasoned skip in the first-pass output
+- first-pass counts: checks, skips, assumptions, questions
+- for each omitted row, its transform type (direct, rename, cast, regex, custom, lookup)
+Keep recording finish_reason as unavailable with the cut_off / stopped_early flags.
+Token counts are estimates; label them as estimated in the summary.
+Do not stop the batch on a failed run. Do not interpret the results.
